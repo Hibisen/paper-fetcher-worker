@@ -1,1 +1,211 @@
+name: Fetch Papers To Private GitLab (No Retention)
 
+on:
+  workflow_dispatch:
+    inputs:
+      fetch_queue_b64:
+        description: "Base64-encoded JSON matching fetch_queue.json (items only)"
+        required: true
+        type: string
+      gitlab_project_path:
+        description: "URL-encoded GitLab project path (e.g. group%2Fcollecting-research-papers)"
+        required: true
+        type: string
+      gitlab_branch:
+        description: "Target branch in private GitLab"
+        required: false
+        default: "main"
+        type: string
+      sleep_seconds:
+        description: "Polite delay between requests"
+        required: false
+        default: "3"
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: fetch-papers-to-gitlab
+  cancel-in-progress: false
+
+jobs:
+  fetch-and-send:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - name: Checkout code only (no data files)
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install minimal dependencies
+        run: |
+          python -m pip install --disable-pip-version-check --quiet httpx beautifulsoup4 pypdf
+
+      - name: Fetch bodies in ephemeral memory/temp and commit to GitLab
+        env:
+          FETCH_QUEUE_B64: ${{ inputs.fetch_queue_b64 }}
+          GITLAB_URL: ${{ secrets.GITLAB_URL }}
+          GITLAB_PROJECT_PATH: ${{ inputs.gitlab_project_path }}
+          GITLAB_BRANCH: ${{ inputs.gitlab_branch }}
+          GITLAB_TOKEN: ${{ secrets.GITLAB_PROJECT_WRITE_TOKEN }}
+          SLEEP_SECONDS: ${{ inputs.sleep_seconds }}
+        run: |
+          set -euo pipefail
+          python - <<'PY'
+          import base64
+          import hashlib
+          import io
+          import json
+          import os
+          import re
+          import tempfile
+          import time
+          from datetime import datetime, timezone
+          import httpx
+          from bs4 import BeautifulSoup
+          from pypdf import PdfReader
+
+          raw_b64 = os.environ["FETCH_QUEUE_B64"].strip()
+          queue = json.loads(base64.b64decode(raw_b64).decode("utf-8"))
+          items = queue.get("items") or []
+          if not isinstance(items, list) or not items:
+              raise SystemExit("No items in fetch_queue payload")
+
+          gitlab_url = os.environ["GITLAB_URL"].rstrip("/")
+          project_path = os.environ["GITLAB_PROJECT_PATH"]
+          branch = os.environ["GITLAB_BRANCH"]
+          token = os.environ["GITLAB_TOKEN"]
+          sleep_sec = max(1.0, float(os.environ.get("SLEEP_SECONDS", "3")))
+
+          headers_http = {
+              "User-Agent": "ChoiceForThePlanetFetcher/1.0 (+https://choicefortheplanet.com/jp/issue/)"
+          }
+
+          def extract_text(content: bytes, content_type: str) -> str:
+              if "pdf" in content_type.lower() or content[:4] == b"%PDF":
+                  reader = PdfReader(io.BytesIO(content))
+                  pages = [(p.extract_text() or "") for p in reader.pages]
+                  return "\n".join(pages).strip()
+              soup = BeautifulSoup(content, "html.parser")
+              for tag in soup(["script", "style", "noscript", "nav", "footer", "header"]):
+                  tag.decompose()
+              text = soup.get_text("\n")
+              text = re.sub(r"\n{3,}", "\n\n", text)
+              return text.strip()
+
+          actions = []
+          results_meta = []
+
+          with tempfile.TemporaryDirectory() as tmpdir, httpx.Client(
+              timeout=30.0, follow_redirects=True, headers=headers_http
+          ) as client:
+              for idx, item in enumerate(items):
+                  pid = str(item.get("paper_id") or "").strip()
+                  url = str(item.get("url") or "").strip()
+                  cluster_id = str(item.get("cluster_id") or "UNASSIGNED").strip() or "UNASSIGNED"
+                  expected_sha = (item.get("expected_sha256") or "").strip() or None
+                  if not pid or not url:
+                      continue
+
+                  status = "ok"
+                  error_reason = ""
+                  body_text = ""
+                  sha256 = ""
+
+                  try:
+                      resp = client.get(url)
+                      resp.raise_for_status()
+                      body_text = extract_text(resp.content, resp.headers.get("content-type", ""))
+                      if len(body_text) < 200:
+                          status = "short_or_empty"
+                          error_reason = f"extracted_len={len(body_text)}"
+                      else:
+                          sha256 = hashlib.sha256(body_text.encode("utf-8")).hexdigest()
+                          if expected_sha and sha256 != expected_sha:
+                              status = "sha_mismatch"
+                              error_reason = "expected_sha256 mismatch"
+                  except Exception as exc:
+                      status = "fetch_error"
+                      error_reason = type(exc).__name__
+
+                  tmp_file = os.path.join(tmpdir, f"{pid}.txt")
+                  with open(tmp_file, "w", encoding="utf-8") as f:
+                      f.write(body_text)
+
+                  if status == "ok":
+                      payload_obj = {
+                          "paper_id": pid,
+                          "cluster_id": cluster_id,
+                          "source_url": url,
+                          "fetched_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+                          "sha256": sha256,
+                          "text": body_text,
+                      }
+                      actions.append({
+                          "action": "create",
+                          "file_path": f"papers/incoming/{cluster_id}/{pid}.json",
+                          "content": json.dumps(payload_obj, ensure_ascii=False, indent=2),
+                      })
+
+                  results_meta.append({
+                      "paper_id": pid,
+                      "cluster_id": cluster_id,
+                      "status": status,
+                      "sha256": sha256,
+                      "error": error_reason,
+                  })
+
+                  if idx < len(items) - 1:
+                      time.sleep(sleep_sec)
+
+          batch_id = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+          actions.append({
+              "action": "create",
+              "file_path": f"manifests/incoming_reports/{batch_id}.json",
+              "content": json.dumps({
+                  "batch_id": batch_id,
+                  "count": len(results_meta),
+                  "results": results_meta,
+              }, ensure_ascii=False, indent=2),
+          })
+
+          commit_url = f"{gitlab_url}/api/v4/projects/{project_path}/repository/commits"
+          gl_resp = httpx.post(
+              commit_url,
+              headers={"PRIVATE-TOKEN": token},
+              json={
+                  "branch": branch,
+                  "commit_message": f"chore(incoming): fetch batch {batch_id} ({len(actions)} actions)",
+                  "actions": actions,
+              },
+              timeout=60.0,
+          )
+          if gl_resp.status_code == 400 and "already exists" in gl_resp.text.lower():
+              for act in actions:
+                  if act["action"] == "create":
+                      act["action"] = "update"
+              gl_resp = httpx.post(
+                  commit_url,
+                  headers={"PRIVATE-TOKEN": token},
+                  json={
+                      "branch": branch,
+                      "commit_message": f"chore(incoming): update batch {batch_id}",
+                      "actions": actions,
+                  },
+                  timeout=60.0,
+              )
+          gl_resp.raise_for_status()
+          print(f"Sent batch {batch_id}: ok={sum(1 for r in results_meta if r['status']=='ok')}/{len(results_meta)}")
+          PY
+
+      - name: Wipe workspace and temp files (no retention)
+        if: always()
+        run: |
+          rm -rf "${{ github.workspace }}"/* /tmp/* 2>/dev/null || true
