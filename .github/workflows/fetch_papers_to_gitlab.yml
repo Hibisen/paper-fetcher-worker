@@ -201,6 +201,8 @@ jobs:
                   },
                   timeout=60.0,
               )
+          if gl_resp.status_code >= 400:
+              print("GitLab error:", gl_resp.status_code, gl_resp.text[:500])
           gl_resp.raise_for_status()
           print(f"Sent batch {batch_id}: ok={sum(1 for r in results_meta if r['status']=='ok')}/{len(results_meta)}")
           PY
