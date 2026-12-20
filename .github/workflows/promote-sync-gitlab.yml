@@ -1,0 +1,81 @@
+name: Promote and Sync to GitLab
+
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: "0 2 * * *"
+
+concurrency:
+  group: gitlab-promote-sync
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  promote-and-sync:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout GitHub repo
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Clone GitLab target repo
+        env:
+          GITLAB_URL: ${{ secrets.GITLAB_URL }}
+          GITLAB_PROJECT_WRITE_TOKEN: ${{ secrets.GITLAB_PROJECT_WRITE_TOKEN }}
+        run: |
+          set -euo pipefail
+          REPO_PATH="${GITLAB_URL#https://}"
+          REPO_PATH="${REPO_PATH#http://}"
+          REPO_PATH="${REPO_PATH%.git}.git"
+
+          AUTH_HEADER=$(printf "oauth2:%s" "$GITLAB_PROJECT_WRITE_TOKEN" | base64 -w 0)
+          git -c "http.extraHeader=AUTHORIZATION: Basic ${AUTH_HEADER}" \
+            clone --depth 1 --branch main "https://${REPO_PATH}" gitlab_repo
+
+      - name: Promote incoming reports into gitlab_repo
+        run: |
+          set -euo pipefail
+          # 既存の promote_incoming.py はカレント基準で manifests/papers.csv と papers/ を読むため、
+          # gitlab_repo 側へ一時コピーして実行する（必要に応じて取得済み JSON を先に配置）
+          cp promote_incoming.py gitlab_repo/promote_incoming.py
+          (
+            cd gitlab_repo
+            python promote_incoming.py manifests/incoming_reports --min-chars 200
+            rm -f promote_incoming.py
+          )
+
+      - name: Push bot branch to GitLab
+        env:
+          GITLAB_URL: ${{ secrets.GITLAB_URL }}
+          GITLAB_PROJECT_WRITE_TOKEN: ${{ secrets.GITLAB_PROJECT_WRITE_TOKEN }}
+        run: |
+          set -euo pipefail
+          REPO_PATH="${GITLAB_URL#https://}"
+          REPO_PATH="${REPO_PATH#http://}"
+          REPO_PATH="${REPO_PATH%.git}.git"
+
+          cd gitlab_repo
+          git config user.name "github-actions-bot"
+          git config user.email "bot@example.invalid"
+
+          BRANCH="bot/promote-$(date -u +%Y%m%d-%H%M%S)"
+          git checkout -b "$BRANCH"
+          git add papers/ manifests/papers.csv
+
+          if git diff --cached --quiet; then
+            echo "No changes to push."
+            exit 0
+          fi
+
+          git commit -m "Promote incoming papers and update manifest"
+          AUTH_HEADER=$(printf "oauth2:%s" "$GITLAB_PROJECT_WRITE_TOKEN" | base64 -w 0)
+          git -c "http.extraHeader=AUTHORIZATION: Basic ${AUTH_HEADER}" \
+            push -u origin "$BRANCH"
