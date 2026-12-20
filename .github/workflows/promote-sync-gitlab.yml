@@ -15,6 +15,8 @@ permissions:
 jobs:
   promote-and-sync:
     runs-on: ubuntu-latest
+    env:
+      GITLAB_TARGET_BRANCH: main
     steps:
       - name: Checkout GitHub repo
         uses: actions/checkout@v4
@@ -32,24 +34,38 @@ jobs:
           GITLAB_PROJECT_WRITE_TOKEN: ${{ secrets.GITLAB_PROJECT_WRITE_TOKEN }}
         run: |
           set -euo pipefail
-          REPO_PATH="${GITLAB_URL#https://}"
+          CLEAN_URL="$(printf '%s' "${GITLAB_URL}" | tr -d '[:space:]')"
+          REPO_PATH="${CLEAN_URL#https://}"
           REPO_PATH="${REPO_PATH#http://}"
+          REPO_PATH="${REPO_PATH%/}"
           REPO_PATH="${REPO_PATH%.git}.git"
 
+          if [[ "$REPO_PATH" != */*/*.git ]]; then
+            echo "ERROR: GITLAB_URL must include group and repo path (e.g. https://gitlab.com/group/repo.git)" >&2
+            exit 1
+          fi
+
           AUTH_HEADER=$(printf "oauth2:%s" "$GITLAB_PROJECT_WRITE_TOKEN" | base64 -w 0)
+          echo "::add-mask::${AUTH_HEADER}"
+
           git -c "http.extraHeader=AUTHORIZATION: Basic ${AUTH_HEADER}" \
-            clone --depth 1 --branch main "https://${REPO_PATH}" gitlab_repo
+            clone --depth 1 --branch "${GITLAB_TARGET_BRANCH}" "https://${REPO_PATH}" gitlab_repo
 
       - name: Promote incoming reports into gitlab_repo
+        env:
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
         run: |
           set -euo pipefail
-          # 既存の promote_incoming.py はカレント基準で manifests/papers.csv と papers/ を読むため、
-          # gitlab_repo 側へ一時コピーして実行する（必要に応じて取得済み JSON を先に配置）
+          if [[ ! -f promote_incoming.py ]]; then
+            echo "ERROR: promote_incoming.py not found at repository root." >&2
+            exit 1
+          fi
+
           cp promote_incoming.py gitlab_repo/promote_incoming.py
           (
             cd gitlab_repo
+            trap 'rm -f promote_incoming.py' EXIT
             python promote_incoming.py manifests/incoming_reports --min-chars 200
-            rm -f promote_incoming.py
           )
 
       - name: Push bot branch to GitLab
@@ -58,8 +74,10 @@ jobs:
           GITLAB_PROJECT_WRITE_TOKEN: ${{ secrets.GITLAB_PROJECT_WRITE_TOKEN }}
         run: |
           set -euo pipefail
-          REPO_PATH="${GITLAB_URL#https://}"
+          CLEAN_URL="$(printf '%s' "${GITLAB_URL}" | tr -d '[:space:]')"
+          REPO_PATH="${CLEAN_URL#https://}"
           REPO_PATH="${REPO_PATH#http://}"
+          REPO_PATH="${REPO_PATH%/}"
           REPO_PATH="${REPO_PATH%.git}.git"
 
           cd gitlab_repo
@@ -68,7 +86,17 @@ jobs:
 
           BRANCH="bot/promote-$(date -u +%Y%m%d-%H%M%S)"
           git checkout -b "$BRANCH"
-          git add papers/ manifests/papers.csv
+
+          PATHS_TO_ADD=()
+          [[ -e papers ]] && PATHS_TO_ADD+=(papers/)
+          [[ -e manifests/papers.csv ]] && PATHS_TO_ADD+=(manifests/papers.csv)
+
+          if (( ${#PATHS_TO_ADD[@]} == 0 )); then
+            echo "No target paths to stage."
+            exit 0
+          fi
+
+          git add "${PATHS_TO_ADD[@]}"
 
           if git diff --cached --quiet; then
             echo "No changes to push."
@@ -77,5 +105,7 @@ jobs:
 
           git commit -m "Promote incoming papers and update manifest"
           AUTH_HEADER=$(printf "oauth2:%s" "$GITLAB_PROJECT_WRITE_TOKEN" | base64 -w 0)
+          echo "::add-mask::${AUTH_HEADER}"
+
           git -c "http.extraHeader=AUTHORIZATION: Basic ${AUTH_HEADER}" \
             push -u origin "$BRANCH"
