@@ -136,16 +136,23 @@ jobs:
           ENCODED_PATH=$(python3 -c 'import sys, urllib.parse; print(urllib.parse.quote(sys.argv[1], safe=""))' "$PROJECT_PATH")
           API_URL="https://${HOST}/api/v4/projects/${ENCODED_PATH}/merge_requests"
 
-          PAYLOAD=$(python3 -c '
-import json, os
-print(json.dumps({
-    "source_branch": os.environ["SOURCE_BRANCH"],
-    "target_branch": os.environ["TARGET_BRANCH"],
-    "title": f"Promote incoming papers ({os.environ[\"SOURCE_BRANCH\"]})",
-    "description": "Automated promotion from GitHub Actions (`promote-sync-gitlab.yml`).",
-    "remove_source_branch": True
-}))
-')
+          PAYLOAD_FILE="$(mktemp)"
+                BODY_FILE="$(mktemp)"
+                trap 'rm -f "$PAYLOAD_FILE" "$BODY_FILE"' EXIT
+
+                python3 - "$PAYLOAD_FILE" <<'PY'
+                import json, os, sys
+
+                payload = {
+                    "source_branch": os.environ["SOURCE_BRANCH"],
+                    "target_branch": os.environ["TARGET_BRANCH"],
+                    "title": f"Promote incoming papers ({os.environ['SOURCE_BRANCH']})",
+                    "description": "Automated promotion from GitHub Actions (`promote-sync-gitlab.yml`).",
+                    "remove_source_branch": True,
+                }
+                with open(sys.argv[1], "w", encoding="utf-8") as f:
+                    json.dump(payload, f)
+                PY
 
           BODY_FILE="$(mktemp)"
           trap 'rm -f "$BODY_FILE"' EXIT
