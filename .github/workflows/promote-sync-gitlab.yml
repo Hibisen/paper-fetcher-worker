@@ -94,6 +94,7 @@ jobs:
 
           if (( ${#PATHS_TO_ADD[@]} == 0 )); then
             echo "No target paths to stage."
+            echo "PUSHED=false" >> "$GITHUB_ENV"
             exit 0
           fi
 
@@ -101,6 +102,7 @@ jobs:
 
           if git diff --cached --quiet; then
             echo "No changes to push."
+            echo "PUSHED=false" >> "$GITHUB_ENV"
             exit 0
           fi
 
@@ -110,3 +112,57 @@ jobs:
 
           git -c "http.extraHeader=AUTHORIZATION: Basic ${AUTH_HEADER}" \
             push -u origin "$BRANCH"
+
+          echo "BRANCH=${BRANCH}" >> "$GITHUB_ENV"
+          echo "PUSHED=true" >> "$GITHUB_ENV"
+
+      - name: Create GitLab Merge Request
+        if: env.PUSHED == 'true'
+        env:
+          GITLAB_URL: ${{ secrets.GITLAB_URL }}
+          GITLAB_PROJECT_WRITE_TOKEN: ${{ secrets.GITLAB_PROJECT_WRITE_TOKEN }}
+          TARGET_BRANCH: ${{ env.GITLAB_TARGET_BRANCH }}
+          SOURCE_BRANCH: ${{ env.BRANCH }}
+        run: |
+          set -euo pipefail
+          CLEAN_URL="$(printf '%s' "${GITLAB_URL}" | tr -d '[:space:]')"
+          HOST_AND_PATH="${CLEAN_URL#https://}"
+          HOST_AND_PATH="${HOST_AND_PATH#http://}"
+          HOST="${HOST_AND_PATH%%/*}"
+          PROJECT_PATH="${HOST_AND_PATH#*/}"
+          PROJECT_PATH="${PROJECT_PATH%.git}"
+          PROJECT_PATH="${PROJECT_PATH%/}"
+
+          ENCODED_PATH=$(python3 -c 'import sys, urllib.parse; print(urllib.parse.quote(sys.argv[1], safe=""))' "$PROJECT_PATH")
+          API_URL="https://${HOST}/api/v4/projects/${ENCODED_PATH}/merge_requests"
+
+          PAYLOAD=$(python3 -c '
+import json, os
+print(json.dumps({
+    "source_branch": os.environ["SOURCE_BRANCH"],
+    "target_branch": os.environ["TARGET_BRANCH"],
+    "title": f"Promote incoming papers ({os.environ[\"SOURCE_BRANCH\"]})",
+    "description": "Automated promotion from GitHub Actions (`promote-sync-gitlab.yml`).",
+    "remove_source_branch": True
+}))
+')
+
+          BODY_FILE="$(mktemp)"
+          trap 'rm -f "$BODY_FILE"' EXIT
+
+          HTTP_CODE=$(curl -sS -o "$BODY_FILE" -w "%{http_code}" \
+            --request POST \
+            --header "PRIVATE-TOKEN: ${GITLAB_PROJECT_WRITE_TOKEN}" \
+            --header "Content-Type: application/json" \
+            --data "$PAYLOAD" \
+            "$API_URL")
+
+          echo "GitLab MR API HTTP status: ${HTTP_CODE}"
+          if [[ "$HTTP_CODE" -eq 201 ]]; then
+            python3 -c 'import json, sys; d=json.load(open(sys.argv[1])); print("Created MR:", d.get("web_url"))' "$BODY_FILE"
+          elif [[ "$HTTP_CODE" -eq 409 ]]; then
+            echo "Merge request already exists for ${SOURCE_BRANCH}."
+          else
+            cat "$BODY_FILE" >&2
+            exit 1
+          fi
