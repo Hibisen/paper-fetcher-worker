@@ -153,19 +153,24 @@ jobs:
                 json.dump(payload, f)
             ' "$PAYLOAD_FILE"' EXIT
 
-          HTTP_CODE=$(curl -sS -o "$BODY_FILE" -w "%{http_code}" \
-            --request POST \
-            --header "PRIVATE-TOKEN: ${GITLAB_PROJECT_WRITE_TOKEN}" \
-            --header "Content-Type: application/json" \
-            --data "$PAYLOAD" \
-            "$API_URL")
+          HTTP_CODE="$(curl -sS -o "$BODY_FILE" -w "%{http_code}" \
+              --request POST \
+              --header "PRIVATE-TOKEN: ${GITLAB_PROJECT_WRITE_TOKEN}" \
+              --header "Content-Type: application/json" \
+              --data-binary "@${PAYLOAD_FILE}" \
+              "$API_URL")"
 
-          echo "GitLab MR API HTTP status: ${HTTP_CODE}"
-          if [[ "$HTTP_CODE" -eq 201 ]]; then
-            python3 -c 'import json, sys; d=json.load(open(sys.argv[1])); print("Created MR:", d.get("web_url"))' "$BODY_FILE"
-          elif [[ "$HTTP_CODE" -eq 409 ]]; then
-            echo "Merge request already exists for ${SOURCE_BRANCH}."
-          else
-            cat "$BODY_FILE" >&2
-            exit 1
-          fi
+            echo "GitLab MR API HTTP status: ${HTTP_CODE}"
+            if [[ "$HTTP_CODE" -eq 201 ]]; then
+              python3 -c '
+            import json, sys
+            with open(sys.argv[1], encoding="utf-8") as f:
+                d = json.load(f)
+            print("Created MR:", d.get("web_url"))
+            ' "$BODY_FILE"
+                        elif [[ "$HTTP_CODE" -eq 409 ]]; then
+                          echo "Merge request already exists for ${SOURCE_BRANCH}."
+                        else
+                          cat "$BODY_FILE" >&2
+                          exit 1
+            fi
