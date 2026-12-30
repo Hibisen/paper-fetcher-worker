@@ -17,6 +17,7 @@ jobs:
     runs-on: ubuntu-latest
     env:
       GITLAB_TARGET_BRANCH: main
+      PAPERS_MANIFEST: papers.csv
     steps:
       - name: Checkout GitHub repo
         uses: actions/checkout@v7
@@ -54,24 +55,36 @@ jobs:
       - name: Promote incoming reports into gitlab_repo
         env:
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          PAPERS_MANIFEST: papers.csv
         run: |
           set -euo pipefail
-          if [[ ! -f promote_incoming.py ]]; then
-            echo "ERROR: promote_incoming.py not found at repository root." >&2
+          if [[ ! -f scripts/promote_incoming.py ]]; then
+            echo "ERROR: scripts/promote_incoming.py not found." >&2
             exit 1
           fi
 
-          cp promote_incoming.py gitlab_repo/promote_incoming.py
+          mkdir -p gitlab_repo/scripts
+          cp scripts/promote_incoming.py gitlab_repo/scripts/promote_incoming.py
           (
             cd gitlab_repo
-            trap 'rm -f promote_incoming.py' EXIT
-            python promote_incoming.py manifests/incoming_reports --min-chars 200
+            trap 'rm -f scripts/promote_incoming.py' EXIT
+            if [[ ! -f "${PAPERS_MANIFEST}" ]]; then
+              echo "ERROR: manifest missing: ${PAPERS_MANIFEST}" >&2
+              exit 1
+            fi
+            if [[ -e manifests/papers.csv ]]; then
+              echo "ERROR: legacy manifests/papers.csv exists; use root papers.csv only." >&2
+              exit 1
+            fi
+            python scripts/promote_incoming.py manifests/incoming_reports \
+              --manifest "${PAPERS_MANIFEST}" --min-chars 200
           )
 
       - name: Push bot branch to GitLab
         env:
           GITLAB_URL: ${{ secrets.GITLAB_URL }}
           GITLAB_PROJECT_WRITE_TOKEN: ${{ secrets.GITLAB_PROJECT_WRITE_TOKEN }}
+          PAPERS_MANIFEST: papers.csv
         run: |
           set -euo pipefail
           CLEAN_URL="$(printf '%s' "${GITLAB_URL}" | tr -d '[:space:]')"
@@ -84,24 +97,33 @@ jobs:
           git config user.name "github-actions-bot"
           git config user.email "bot@example.invalid"
 
-          BRANCH="bot/promote-$(date -u +%Y%m%d-%H%M%S)"
-          git checkout -b "$BRANCH"
-
-          PATHS_TO_ADD=()
-          [[ -e papers ]] && PATHS_TO_ADD+=(papers/)
-          [[ -e papers.csv ]] && PATHS_TO_ADD+=(papers.csv)
-          [[ -e manifests/papers.csv ]] && PATHS_TO_ADD+=(manifests/papers.csv)
-
-          if (( ${#PATHS_TO_ADD[@]} == 0 )); then
-            echo "No target paths to stage."
+          if [[ -z "$(git status --porcelain)" ]]; then
+            echo "No working tree changes after promote; skipping push and MR."
             echo "PUSHED=false" >> "$GITHUB_ENV"
             exit 0
           fi
 
-          git add "${PATHS_TO_ADD[@]}"
+          BRANCH="bot/promote-$(date -u +%Y%m%d-%H%M%S)"
+          git checkout -b "$BRANCH"
+
+          STAGED=0
+          if [[ -e papers ]]; then
+            git add papers/
+            STAGED=1
+          fi
+          if [[ -f "${PAPERS_MANIFEST}" ]]; then
+            git add "${PAPERS_MANIFEST}"
+            STAGED=1
+          fi
+
+          if [[ "$STAGED" -eq 0 ]]; then
+            echo "No papers/ or ${PAPERS_MANIFEST} to stage."
+            echo "PUSHED=false" >> "$GITHUB_ENV"
+            exit 0
+          fi
 
           if git diff --cached --quiet; then
-            echo "No changes to push."
+            echo "No staged changes to push."
             echo "PUSHED=false" >> "$GITHUB_ENV"
             exit 0
           fi
