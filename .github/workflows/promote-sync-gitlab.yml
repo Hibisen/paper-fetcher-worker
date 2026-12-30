@@ -115,6 +115,10 @@ jobs:
             git add "${PAPERS_MANIFEST}"
             STAGED=1
           fi
+          if [[ -f logs/promote_skip.jsonl ]]; then
+            git add logs/promote_skip.jsonl
+            STAGED=1
+          fi
 
           if [[ "$STAGED" -eq 0 ]]; then
             echo "No papers/ or ${PAPERS_MANIFEST} to stage."
