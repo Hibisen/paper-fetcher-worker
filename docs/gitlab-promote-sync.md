@@ -43,26 +43,26 @@
 
 ### 1. paper_id の欠番（例: JP-ENV-0005）
 
-- **正本 CSV**: `promote_incoming.py` は **`manifests/papers.csv` を優先**、無ければルートの `papers.csv`（`find_csv()`）
+- **正本 CSV**: リポジトリルートの **`papers.csv` のみ**（`PAPERS_MANIFEST` / `--manifest` で上書き可。`manifests/papers.csv` は不可）
 - GitLab リポを clone し、`paper_id` 列をソートして欠番を洗う（例: `JP-ENV-0004` の次が `JP-ENV-0006` なら `0005` が欠番）
 - 欠番の典型理由:
   - キューからスキップ・quarantine（`papers/quarantine/`）
   - fetch バッチで `status != ok`
   - 手動削除・未登録のまま promote 未実行
-- 対応: 該当 ID を `manifests/papers.csv` に意図的に入れないのか、再 fetch / 行復旧が必要かを判断
+- 対応: 該当 ID を `papers.csv` に意図的に入れないのか、再 fetch / 行復旧が必要かを判断
 
-### 2. `papers.csv` と `manifests/papers.csv` の正本
+### 2. マニフェスト正本
 
-- **推奨正本**: `manifests/papers.csv` のみを更新し、ルート `papers.csv` は使わない（二重管理を避ける）
-- workflow の `git add` は両方存在すれば両方コミットするため、移行期はどちらか一方に揃えたあと、もう一方を削除または README で「非正本」と明記
+- **正本**: ルート `papers.csv` のみ。`manifests/papers.csv` は作成・参照しない。
+- マニフェストに行が無いスキップは `logs/promote_skip.jsonl` に追記される（任意参照）
 
 ### 3. まとめ記事（Markdown）の保存先（GitLab 内設計案）
 
 昇格済み JSON（`papers/<cluster>/<paper_id>.json`）と issue 向けまとめ記事を同居させる例:
 
 ```text
+papers.csv                   # 台帳（正本・ルート）
 manifests/
-  papers.csv                 # 台帳（正本）
   incoming_reports/          # fetch バッチメタ
 papers/
   incoming/<cluster>/        # 未昇格 JSON

@@ -2,15 +2,38 @@ import argparse
 import csv
 import hashlib
 import json
+import os
 import re
+from datetime import datetime, timezone
 from pathlib import Path
 
+DEFAULT_MANIFEST = "papers.csv"
+LEGACY_MANIFEST = "manifests/papers.csv"
 
-def find_csv() -> Path:
-    for candidate in (Path("manifests/papers.csv"), Path("papers.csv")):
-        if candidate.exists():
-            return candidate
-    raise FileNotFoundError("manifests/papers.csv (or papers.csv) not found")
+
+def resolve_manifest(cli_manifest: str | None) -> Path:
+    raw = (cli_manifest or os.environ.get("PAPERS_MANIFEST") or DEFAULT_MANIFEST).strip()
+    if not raw:
+        raise ValueError("Manifest path must not be empty")
+    path = Path(raw)
+    normalized = path.as_posix()
+    if normalized == LEGACY_MANIFEST or normalized.endswith("/manifests/papers.csv"):
+        raise ValueError(
+            f"{LEGACY_MANIFEST} is not supported; use root {DEFAULT_MANIFEST} only"
+        )
+    if not path.is_file():
+        raise FileNotFoundError(f"Manifest not found: {path}")
+    return path
+
+
+def append_skip_log(record: dict, dry_run: bool) -> None:
+    if dry_run:
+        return
+    log_path = Path("logs/promote_skip.jsonl")
+    log_path.parent.mkdir(parents=True, exist_ok=True)
+    record = {**record, "ts": datetime.now(timezone.utc).isoformat()}
+    with log_path.open("a", encoding="utf-8") as f:
+        f.write(json.dumps(record, ensure_ascii=False) + "\n")
 
 
 def detect_mojibake(text: str) -> str | None:
@@ -41,6 +64,11 @@ def load_entries(target: Path) -> list[dict]:
 def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("target", help="Report JSON or incoming paper JSON (or papers/incoming)")
+    parser.add_argument(
+        "--manifest",
+        default=None,
+        help=f"Manifest CSV path (default: env PAPERS_MANIFEST or {DEFAULT_MANIFEST})",
+    )
     parser.add_argument("--min-chars", type=int, default=200)
     parser.add_argument("--dry-run", action="store_true")
     args = parser.parse_args()
@@ -53,7 +81,7 @@ def main() -> None:
     else:
         entries = load_entries(target)
 
-    csv_path = find_csv()
+    csv_path = resolve_manifest(args.manifest)
     with csv_path.open(encoding="utf-8-sig", newline="") as f:
         reader = csv.DictReader(f)
         fieldnames = reader.fieldnames or []
@@ -80,6 +108,16 @@ def main() -> None:
                 summary["missing_incoming" if not incoming_path.exists() else "quarantined"] += 1
                 if row is not None:
                     row["status"] = f"quarantined:{reason}"
+                else:
+                    append_skip_log(
+                        {
+                            "paper_id": pid,
+                            "cluster_id": cluster,
+                            "reason": reason,
+                            "manifest": str(csv_path),
+                        },
+                        args.dry_run,
+                    )
                 print(f"[SKIP/Q] {pid} ({cluster}): {reason}")
                 continue
             payload = json.loads(incoming_path.read_text(encoding="utf-8-sig"))
@@ -111,6 +149,16 @@ def main() -> None:
                 )
                 if row is not None:
                     row["status"] = f"quarantined:{reason_str}"
+                else:
+                    append_skip_log(
+                        {
+                            "paper_id": pid,
+                            "cluster_id": cluster,
+                            "reason": reason_str,
+                            "manifest": str(csv_path),
+                        },
+                        args.dry_run,
+                    )
             print(f"[QUARANTINE] {pid} ({cluster}): {reason_str}")
             continue
 
@@ -134,7 +182,7 @@ def main() -> None:
             writer.writerows(rows)
 
     print(
-        f"Done (dry_run={args.dry_run}): "
+        f"Done (dry_run={args.dry_run}, manifest={csv_path}): "
         f"promoted={summary['promoted']}, quarantined={summary['quarantined']}, "
         f"missing_incoming={summary['missing_incoming']}"
     )
