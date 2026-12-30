@@ -46,6 +46,10 @@ def main() -> None:
     ).strip()
 
     api_url = _project_api_url(gitlab_url)
+    print(
+        f"GitLab MR API: POST merge_requests "
+        f"(source={source_branch!r}, target={target_branch!r})"
+    )
     payload = {
         "source_branch": source_branch,
         "target_branch": target_branch,
@@ -80,6 +84,30 @@ def main() -> None:
     if status == 409:
         print(f"Merge request already exists for {source_branch}.")
         return
+
+    if status == 403:
+        try:
+            err = json.loads(raw)
+        except json.JSONDecodeError:
+            err = {}
+        if err.get("error") == "insufficient_scope":
+            print(
+                "ERROR: GitLab rejected the token (insufficient_scope). "
+                "Git push can succeed while the REST API for merge requests still "
+                "requires a token with the api scope.",
+                file=sys.stderr,
+            )
+            needed = err.get("scope") or err.get("error_description")
+            if needed:
+                print(f"HINT: GitLab indicated: {needed}", file=sys.stderr)
+            print(
+                "HINT: Create or edit a Project/Group access token with scope "
+                "'api' (and role Developer or above on the project), then update "
+                "GitHub repository secret GITLAB_PROJECT_WRITE_TOKEN.",
+                file=sys.stderr,
+            )
+        print(raw, file=sys.stderr)
+        sys.exit(1)
 
     print(raw, file=sys.stderr)
     sys.exit(1)

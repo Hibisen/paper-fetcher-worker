@@ -116,6 +116,7 @@ jobs:
           echo "BRANCH=${BRANCH}" >> "$GITHUB_ENV"
           echo "PUSHED=true" >> "$GITHUB_ENV"
 
+      # MR は GitLab REST API（api スコープ）。push だけ通っても 403 insufficient_scope になり得る。
       - name: Create GitLab Merge Request
         if: env.PUSHED == 'true'
         env:
