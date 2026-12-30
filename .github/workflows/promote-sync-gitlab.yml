@@ -125,54 +125,6 @@ jobs:
           SOURCE_BRANCH: ${{ env.BRANCH }}
         run: |
           set -euo pipefail
-          CLEAN_URL="$(printf '%s' "${GITLAB_URL}" | tr -d '[:space:]')"
-          HOST_AND_PATH="${CLEAN_URL#https://}"
-          HOST_AND_PATH="${HOST_AND_PATH#http://}"
-          HOST="${HOST_AND_PATH%%/*}"
-          PROJECT_PATH="${HOST_AND_PATH#*/}"
-          PROJECT_PATH="${PROJECT_PATH%.git}"
-          PROJECT_PATH="${PROJECT_PATH%/}"
-
-          ENCODED_PATH=$(python3 -c 'import sys, urllib.parse; print(urllib.parse.quote(sys.argv[1], safe=""))' "$PROJECT_PATH")
-          API_URL="https://${HOST}/api/v4/projects/${ENCODED_PATH}/merge_requests"
-
-          PAYLOAD_FILE="$(mktemp)"
-          BODY_FILE="$(mktemp)"
-          trap 'rm -f "$PAYLOAD_FILE" "$BODY_FILE"' EXIT
-
-          MR_TITLE="Promote incoming papers (${SOURCE_BRANCH})"
-          MR_DESC="Automated promotion from GitHub Actions (promote-sync-gitlab.yml)."
-          MR_TITLE="$MR_TITLE" MR_DESC="$MR_DESC" python3 -c '
-import json, os, sys
-payload = {
-    "source_branch": os.environ["SOURCE_BRANCH"],
-    "target_branch": os.environ["TARGET_BRANCH"],
-    "title": os.environ["MR_TITLE"],
-    "description": os.environ["MR_DESC"],
-    "remove_source_branch": True,
-}
-with open(sys.argv[1], "w", encoding="utf-8") as f:
-    json.dump(payload, f)
-' "$PAYLOAD_FILE"
-
-          HTTP_CODE="$(curl -sS -o "$BODY_FILE" -w "%{http_code}" \
-            --request POST \
-            --header "PRIVATE-TOKEN: ${GITLAB_PROJECT_WRITE_TOKEN}" \
-            --header "Content-Type: application/json" \
-            --data-binary "@${PAYLOAD_FILE}" \
-            "$API_URL")"
-
-          echo "GitLab MR API HTTP status: ${HTTP_CODE}"
-          if [[ "$HTTP_CODE" -eq 201 ]]; then
-            python3 -c '
-import json, sys
-with open(sys.argv[1], encoding="utf-8") as f:
-    d = json.load(f)
-print("Created MR:", d.get("web_url"))
-' "$BODY_FILE"
-          elif [[ "$HTTP_CODE" -eq 409 ]]; then
-            echo "Merge request already exists for ${SOURCE_BRANCH}."
-          else
-            cat "$BODY_FILE" >&2
-            exit 1
-          fi
+          export MR_TITLE="Promote incoming papers (${SOURCE_BRANCH})"
+          export MR_DESC="Automated promotion from GitHub Actions (promote-sync-gitlab.yml)."
+          python3 scripts/create_gitlab_mr.py
