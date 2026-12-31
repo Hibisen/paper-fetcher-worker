@@ -57,6 +57,7 @@
 - マニフェストに行が無いスキップは `logs/promote_skip.jsonl` に追記される（任意参照）
 - `promote_incoming.py` は起動時に `load_cache(papers.csv, logs/promote_skip.jsonl)` で URL 重複・除外を判定し、昇格前に `url_filter` の stats をログする
 - まとめ記事は `python scripts/build_digest.py <cluster>`（`papers/` 実在 JSON のみ、`digests/<cluster>.md` 出力）
+- 永久スキップ（`fetch_error` / `short_or_empty`）は `logs/promote_skip.jsonl`（重複追記なし）。NC 除外は `logs/license_excluded.jsonl`。`skipped_promoted` は CSV 昇格済み判定のみで skip JSONL には書かない。
 
 ### 3. まとめ記事（Markdown）の保存先（GitLab 内設計案）
 

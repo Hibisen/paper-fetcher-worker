@@ -4,14 +4,17 @@ import hashlib
 import json
 import os
 import re
+import sys
 import time
 from pathlib import Path
-import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
+from license_nc import detect_nc_license
 from url_filter import (
+    DEFAULT_LICENSE_EXCLUDED_LOG,
     PERMANENT_REASONS,
+    append_license_excluded,
     append_skip_log,
     filter_items_by_url,
     load_cache,
@@ -23,7 +26,6 @@ from url_filter import (
 DEFAULT_MANIFEST = "papers.csv"
 LEGACY_MANIFEST = "manifests/papers.csv"
 SKIP_LOG = Path("logs/promote_skip.jsonl")
-DEFAULT_COOLDOWN_SEC = 7 * 86400
 
 
 def resolve_manifest(cli_manifest: str | None) -> Path:
@@ -88,19 +90,18 @@ def canonical_skip_reason(reason_str: str) -> str:
     return reason_str.split(",")[0]
 
 
-def log_url_skip(
+def record_permanent_skip(
     *,
-    url: str,
     reason: str,
+    url: str,
     dry_run: bool,
     paper_id: str = "",
     cluster_id: str = "",
-    cache_entry_reason: str | None = None,
-    retry_after: float | None = None,
+    log_path: Path | None = None,
 ) -> None:
-    canon = canonical_skip_reason(cache_entry_reason or reason)
-    if retry_after is None:
-        retry_after = 0.0 if canon in PERMANENT_REASONS else time.time() + DEFAULT_COOLDOWN_SEC
+    canon = canonical_skip_reason(reason)
+    if canon not in PERMANENT_REASONS and canon not in {"fetch_error", "short_or_empty"}:
+        canon = reason if reason in PERMANENT_REASONS else canon
     extra = {}
     if paper_id:
         extra["paper_id"] = paper_id
@@ -108,11 +109,12 @@ def log_url_skip(
         extra["cluster_id"] = cluster_id
     append_skip_log(
         url=url,
-        reason=reason,
-        retry_after=retry_after,
+        reason=canon if canon in PERMANENT_REASONS else reason,
         dry_run=dry_run,
-        log_path=SKIP_LOG,
+        log_path=log_path or SKIP_LOG,
+        retry_after=0.0,
         extra=extra or None,
+        dedupe=True,
     )
 
 
@@ -129,7 +131,7 @@ def main() -> None:
     args = parser.parse_args()
 
     csv_path = resolve_manifest(args.manifest)
-    cache = load_cache(csv_path, SKIP_LOG)
+    cache = load_cache(csv_path, SKIP_LOG, DEFAULT_LICENSE_EXCLUDED_LOG)
 
     target = Path(args.target)
     if target.is_dir():
@@ -152,45 +154,46 @@ def main() -> None:
         row = row_by_id.get(pid)
         enriched.append({**entry, "url": url_for_entry(entry, row)})
 
-    now = time.time()
+    import time as _time
+
+    now = _time.time()
     accepted, url_stats = filter_items_by_url(enriched, cache, url_field="url", now=now)
     accepted_ids = {(e.get("paper_id") or "").strip() for e in accepted}
-    url_skipped = 0
     for entry in enriched:
         pid = (entry.get("paper_id") or "").strip()
         if pid in accepted_ids:
             continue
         u = entry.get("url") or ""
         k = url_key(u)
-        if not k:
-            continue
-        centry = cache.get(k)
-        if not centry:
-            continue
-        bucket = skip_reason_for_cache_entry(centry, now)
-        if bucket == "retry_allowed":
-            continue
-        url_skipped += 1
-        log_url_skip(
-            url=u,
-            reason=bucket,
-            cache_entry_reason=centry.reason,
-            retry_after=centry.retry_after,
-            dry_run=args.dry_run,
-            paper_id=pid,
-            cluster_id=(entry.get("cluster_id") or "").strip(),
-        )
-        print(f"[SKIP/URL] {pid}: {bucket} ({centry.reason})")
+        centry = cache.by_url.get(k) if k else None
+        if centry:
+            print(f"[SKIP/URL] {pid}: {centry.reason}")
+            bucket = skip_reason_for_cache_entry(centry, now)
+            if bucket == "skipped_permanent" and centry.reason in PERMANENT_REASONS:
+                record_permanent_skip(
+                    reason=centry.reason,
+                    url=u,
+                    dry_run=args.dry_run,
+                    paper_id=pid,
+                    cluster_id=(entry.get("cluster_id") or "").strip(),
+                )
 
     print(
         "url_filter stats: "
         f"total={url_stats['total']} accepted={url_stats['accepted']} "
         f"skipped_promoted={url_stats['skipped_promoted']} "
         f"skipped_permanent={url_stats['skipped_permanent']} "
-        f"skipped_cooldown={url_stats['skipped_cooldown']} no_url={url_stats['no_url']}"
+        f"skipped_cooldown={url_stats['skipped_cooldown']} "
+        f"skipped_license_nc={url_stats.get('skipped_license_nc', 0)} "
+        f"no_url={url_stats['no_url']}"
     )
 
-    summary = {"promoted": 0, "quarantined": 0, "missing_incoming": 0, "skipped_url": url_skipped}
+    summary = {
+        "promoted": 0,
+        "quarantined": 0,
+        "missing_incoming": 0,
+        "license_nc": 0,
+    }
 
     for entry in accepted:
         pid = (entry.get("paper_id") or "").strip()
@@ -211,10 +214,11 @@ def main() -> None:
                 summary["missing_incoming" if not incoming_path.exists() else "quarantined"] += 1
                 if row is not None:
                     row["status"] = f"quarantined:{reason}"
-                else:
-                    log_url_skip(
+                canon = canonical_skip_reason(reason)
+                if canon in {"fetch_error", "short_or_empty"}:
+                    record_permanent_skip(
+                        reason=canon,
                         url=entry_url,
-                        reason=canonical_skip_reason(reason),
                         dry_run=args.dry_run,
                         paper_id=pid,
                         cluster_id=cluster,
@@ -225,9 +229,24 @@ def main() -> None:
             if not entry_url:
                 entry_url = pick_url(payload)
 
-        text = payload.get("text") or ""
+        nc_match, nc_field = detect_nc_license(row, payload if isinstance(payload, dict) else None)
+        if nc_match:
+            summary["license_nc"] += 1
+            title = (row.get("title") if row else "") or (payload.get("title") if isinstance(payload, dict) else "")
+            append_license_excluded(
+                paper_id=pid,
+                url=entry_url,
+                title=str(title or ""),
+                license_match=nc_match,
+                license_field=nc_field or "",
+                dry_run=args.dry_run,
+            )
+            print(f"[SKIP/NC] {pid} ({cluster}): {nc_match} in {nc_field}")
+            continue
+
+        text = (payload.get("text") or "") if isinstance(payload, dict) else ""
         actual_sha = hashlib.sha256(text.encode("utf-8")).hexdigest()
-        reported_sha = (payload.get("sha256") or "").strip().lower()
+        reported_sha = (payload.get("sha256") or "").strip().lower() if isinstance(payload, dict) else ""
 
         reasons = []
         if len(text.strip()) < args.min_chars:
@@ -252,18 +271,10 @@ def main() -> None:
                 )
                 if row is not None:
                     row["status"] = f"quarantined:{reason_str}"
-                else:
-                    log_url_skip(
-                        url=entry_url,
-                        reason=reason_str,
-                        dry_run=args.dry_run,
-                        paper_id=pid,
-                        cluster_id=cluster,
-                    )
             if any("short" in r for r in reasons):
-                log_url_skip(
-                    url=entry_url,
+                record_permanent_skip(
                     reason="short_or_empty",
+                    url=entry_url,
                     dry_run=args.dry_run,
                     paper_id=pid,
                     cluster_id=cluster,
@@ -285,15 +296,22 @@ def main() -> None:
         print(f"[PROMOTE] {pid} ({cluster}) sha256={actual_sha[:12]}...")
 
     if not args.dry_run:
+        extra_keys = set()
+        for row in rows:
+            extra_keys.update(row.keys())
+        out_fields = list(fieldnames)
+        for key in sorted(extra_keys):
+            if key not in out_fields:
+                out_fields.append(key)
         with csv_path.open("w", encoding="utf-8-sig", newline="") as f:
-            writer = csv.DictWriter(f, fieldnames=fieldnames)
+            writer = csv.DictWriter(f, fieldnames=out_fields, extrasaction="ignore")
             writer.writeheader()
             writer.writerows(rows)
 
     print(
         f"Done (dry_run={args.dry_run}, manifest={csv_path}): "
         f"promoted={summary['promoted']}, quarantined={summary['quarantined']}, "
-        f"missing_incoming={summary['missing_incoming']}, skipped_url={summary['skipped_url']}"
+        f"missing_incoming={summary['missing_incoming']}, license_nc={summary['license_nc']}"
     )
 
 
