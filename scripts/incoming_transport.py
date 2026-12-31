@@ -22,7 +22,11 @@ SearchStringTransport = Callable[[str], str]
 
 SEARCH_EMPTY_PAYLOADS: dict[str, str] = {
     "cinii": '{"items": []}',
-    "jstage": '{"articles": []}',
+    "jstage": (
+        '<?xml version="1.0" encoding="UTF-8"?>'
+        '<feed xmlns:opensearch="http://a9.com/-/spec/opensearch/1.1/">'
+        "<opensearch:totalResults>0</opensearch:totalResults></feed>"
+    ),
     "irdb_oai": '<?xml version="1.0" encoding="UTF-8"?><ListRecords></ListRecords>',
 }
 
@@ -111,6 +115,7 @@ def _live_search_transport(source: str) -> SearchStringTransport:
         if resp.error or resp.status_code >= 400:
             logger.warning("%s search HTTP error url=%r status=%s err=%s", source, url, resp.status_code, resp.error)
             return SEARCH_EMPTY_PAYLOADS[source]
+        logger.info("%s search HTTP status=%s", source, resp.status_code)
         charset = "utf-8"
         for k, v in resp.headers.items():
             if k == "content-type" and "charset=" in v.lower():

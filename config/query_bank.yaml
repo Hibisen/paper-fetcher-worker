@@ -41,6 +41,9 @@ cluster_rotation:
     axis_d_excludes:
       - 祝賀
       - 記念講演
+    # IRDB OAI ListSets setSpec (not the fetcher cluster id).
+    irdb_oai_set: irdb
+    irdb_oai_metadata_prefix: jpcoar_2.0
   CLU-TEST:
     topic: テストクラスタ
     axis_order: [D, A]
@@ -48,3 +51,5 @@ cluster_rotation:
     query_cooldown_hours: 1
     axis_d_excludes:
       - ダミー除外
+    irdb_oai_set: irdb
+    irdb_oai_metadata_prefix: jpcoar_2.0

@@ -41,19 +41,22 @@ CINII_JSON = json.dumps(
     }
 )
 
-JSTAGE_JSON = json.dumps(
-    {
-        "articles": [
-            {
-                "title": "廃棄物処理の現状",
-                "articleUrl": "https://www.jstage.jst.go.jp/article/foo/1/1/_article/-char/ja/",
-                "pubYear": "2022",
-                "doi": "10.1234/example",
-                "rights": "Copyright",
-            }
-        ]
-    }
-)
+JSTAGE_XML = """<?xml version="1.0" encoding="UTF-8"?>
+<feed xmlns="http://www.w3.org/2005/Atom"
+  xmlns:opensearch="http://a9.com/-/spec/opensearch/1.1/" xml:lang="ja">
+  <opensearch:totalResults>1</opensearch:totalResults>
+  <entry>
+    <article_title>
+      <ja>廃棄物処理の現状</ja>
+    </article_title>
+    <article_link>
+      <ja>https://www.jstage.jst.go.jp/article/foo/1/1/_article/-char/ja/</ja>
+    </article_link>
+    <pubyear>2022</pubyear>
+    <doi>10.1234/example</doi>
+  </entry>
+</feed>
+"""
 
 OAI_PAGE1 = """<?xml version="1.0" encoding="UTF-8"?>
 <ListRecords>
@@ -131,7 +134,7 @@ class AdapterParseTests(unittest.TestCase):
 
     def test_jstage_parse(self):
         ada = JstageSearchAdapter(
-            transport=lambda _u: JSTAGE_JSON,
+            transport=lambda _u: JSTAGE_XML,
             query_bank=self.bank,
         )
         rows = ada.search("廃棄物", "CLU-0001", limit=5)
@@ -169,7 +172,11 @@ class AdapterFallbackTests(unittest.TestCase):
         self.assertEqual(ada.safe_search("q", "CLU-TEST"), [])
 
     def test_empty_items(self):
-        ada = JstageSearchAdapter(transport=lambda _u: '{"articles":[]}', query_bank=load_query_bank(ROOT / "config/query_bank.yaml"))
+        empty_feed = (
+            '<?xml version="1.0"?><feed xmlns:opensearch="http://a9.com/-/spec/opensearch/1.1/">'
+            "<opensearch:totalResults>0</opensearch:totalResults></feed>"
+        )
+        ada = JstageSearchAdapter(transport=lambda _u: empty_feed, query_bank=load_query_bank(ROOT / "config/query_bank.yaml"))
         self.assertEqual(ada.search("q", "CLU-TEST"), [])
 
     def test_partial_failure_search_all(self):
@@ -177,7 +184,7 @@ class AdapterFallbackTests(unittest.TestCase):
             raise TimeoutError("network")
 
         def jstage(_u):
-            return JSTAGE_JSON
+            return JSTAGE_XML
 
         rows = search_all_sources(
             "q",
