@@ -15,7 +15,9 @@
 - **#5** — `fetch_error` / `short_or_empty` の skip ログ、NC 除外、`skipped_promoted` と cooldown 分離
 - **#6** — L1 digest ワークフロー、`--cluster`、10k 分割・`digests/index.md`
 
-**テスト:** `python3 -m unittest discover -s tests -v` → **15/15 OK**
+**マージ済み（続き）:** **#7〜#11** — HANDOFF / incoming fetcher パーツA〜D（検索アダプタ・本文取得・`incoming_adapter`・昇格結合）
+
+**テスト:** `python3 -m unittest discover -s tests -v` → **58/58 OK**（未登録ID前段チェック追加後は件数が増える）
 
 ## SSOT とスキップ記録
 
@@ -41,8 +43,30 @@
 
 ## 前段ワーカー（incoming fetcher）
 
-- **パーツA（実装済み）:** `config/query_bank.yaml`、`scripts/incoming_common.py`（NFKC・クエリローテーション・`logs/query_history.jsonl`・`url_filter` / `license_nc` 事前除外）。HTTP 検索・PDF 抽出は未実装。
+- **パーツA〜D（実装済み）:** `query_bank` / `incoming_common` / `search_adapters` / `fetch_incoming` / `incoming_adapter` + `promote_incoming` 結合。
 - 依存: PyYAML（`import yaml`）。ローカルテストは `python3 -m unittest discover -s tests -v`。
+
+### 昇格前の `papers.csv` 登録（必須）
+
+- レポートで **`fetch_status` / `status` が `ok` の `paper_id` は、昇格前に直下 `papers.csv` に行を用意すること**（例: `MEGA-CACHE`）。推奨: `status=pending`、先頭6列 `paper_id,cluster_id,url,status,title,license` の順を維持。
+- **未登録IDは一時保留**であり、`logs/promote_skip.jsonl`（永久スキップ）や `logs/license_excluded.jsonl` には**書かない**（誤って永久除外しない）。
+
+### `check_registered_papers.py`（前段チェック）
+
+| モード | 用途 | 挙動 |
+|--------|------|------|
+| `warn` | `dry_run` / 手元確認 | `missing_in_csv` を一覧表示し **exit 0** |
+| `strict` | 本番昇格（非 dry-run） | `missing_in_csv` が1件でもあれば **exit 1** で昇格を止める |
+
+```bash
+python3 scripts/check_registered_papers.py \
+  --report-dir manifests/incoming_reports \
+  --manifest papers.csv \
+  --cluster CLU-TEST \
+  --mode warn
+```
+
+GitHub Actions `promote-sync-gitlab.yml` では、`dry_run: true` のとき `warn`、`dry_run: false` のとき `strict` で **Promote の直前**に実行する。
 
 ## 運用コマンド（GitLab 作業ディレクトリ）
 

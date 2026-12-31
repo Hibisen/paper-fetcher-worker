@@ -2,11 +2,27 @@ name: Promote and Sync to GitLab
 
 on:
   workflow_dispatch:
-  schedule:
-    - cron: "0 2 * * *"
+    inputs:
+      cluster:
+        description: "Cluster id for promote and digest (e.g. CLU-TEST)"
+        required: false
+        default: "CLU-TEST"
+        type: string
+      enable_fetch:
+        description: "Run incoming fetch before promote (not wired in this workflow yet)"
+        required: false
+        default: false
+        type: boolean
+      dry_run:
+        description: "Promote dry-run; precheck uses warn when true, strict when false"
+        required: false
+        default: true
+        type: boolean
+  # schedule:
+  #   - cron: "0 2 * * *"
 
 concurrency:
-  group: gitlab-promote-sync
+  group: promote-sync-gitlab-${{ github.ref }}
   cancel-in-progress: false
 
 permissions:
@@ -18,7 +34,7 @@ jobs:
     env:
       GITLAB_TARGET_BRANCH: main
       PAPERS_MANIFEST: papers.csv
-      PROMOTE_CLUSTER_ID: CLU-0001
+      PROMOTE_CLUSTER_ID: ${{ inputs.cluster || 'CLU-TEST' }}
     steps:
       - name: Checkout GitHub repo
         uses: actions/checkout@v7
@@ -53,11 +69,36 @@ jobs:
           git -c "http.extraHeader=AUTHORIZATION: Basic ${AUTH_HEADER}" \
             clone --depth 1 --branch "${GITLAB_TARGET_BRANCH}" "https://${REPO_PATH}" gitlab_repo
 
+      - name: Incoming fetch (optional)
+        if: inputs.enable_fetch == true
+        run: |
+          echo "::warning::enable_fetch=true but incoming fetch is not wired in promote-sync-gitlab.yml yet; skipping."
+
+      - name: Check unregistered paper_id against papers.csv
+        run: |
+          set -euo pipefail
+          MODE="warn"
+          if [[ "${{ inputs.dry_run }}" != "true" ]]; then
+            MODE="strict"
+          fi
+          (
+            cd gitlab_repo
+            if [[ ! -d manifests/incoming_reports ]]; then
+              echo "No manifests/incoming_reports; skipping paper_id precheck."
+              exit 0
+            fi
+            python3 "${GITHUB_WORKSPACE}/scripts/check_registered_papers.py" \
+              --manifest "${PAPERS_MANIFEST}" \
+              --report-dir manifests/incoming_reports \
+              --cluster "${PROMOTE_CLUSTER_ID}" \
+              --mode "${MODE}"
+          )
+
       - name: Promote incoming reports into gitlab_repo
         env:
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
           PAPERS_MANIFEST: papers.csv
-          PROMOTE_CLUSTER_ID: CLU-0001
+          PROMOTE_CLUSTER_ID: ${{ inputs.cluster || 'CLU-TEST' }}
         run: |
           set -euo pipefail
           if [[ ! -f scripts/promote_incoming.py ]]; then
@@ -67,7 +108,12 @@ jobs:
 
           mkdir -p gitlab_repo/scripts
           cp scripts/promote_incoming.py scripts/url_filter.py scripts/license_nc.py scripts/build_digest.py \
+            scripts/incoming_adapter.py scripts/check_registered_papers.py \
             gitlab_repo/scripts/
+          DRY_FLAG=""
+          if [[ "${{ inputs.dry_run }}" == "true" ]]; then
+            DRY_FLAG="--dry-run"
+          fi
           (
             cd gitlab_repo
             if [[ ! -f "${PAPERS_MANIFEST}" ]]; then
@@ -79,12 +125,13 @@ jobs:
               exit 1
             fi
             python3 scripts/promote_incoming.py manifests/incoming_reports \
-              --manifest "${PAPERS_MANIFEST}" --min-chars 200 --cluster "${PROMOTE_CLUSTER_ID}"
+              --manifest "${PAPERS_MANIFEST}" --min-chars 200 --cluster "${PROMOTE_CLUSTER_ID}" ${DRY_FLAG}
           )
 
       - name: Build L1 digests
+        if: inputs.dry_run != true
         env:
-          PROMOTE_CLUSTER_ID: CLU-0001
+          PROMOTE_CLUSTER_ID: ${{ inputs.cluster || 'CLU-TEST' }}
         run: |
           set -euo pipefail
           (
@@ -96,6 +143,7 @@ jobs:
           )
 
       - name: Push bot branch to GitLab
+        if: inputs.dry_run != true
         env:
           GITLAB_URL: ${{ secrets.GITLAB_URL }}
           GITLAB_PROJECT_WRITE_TOKEN: ${{ secrets.GITLAB_PROJECT_WRITE_TOKEN }}
@@ -168,7 +216,7 @@ jobs:
 
       # MR は GitLab REST API（api スコープ）。push だけ通っても 403 insufficient_scope になり得る。
       - name: Create GitLab Merge Request
-        if: env.PUSHED == 'true'
+        if: inputs.dry_run != true && env.PUSHED == 'true'
         env:
           GITLAB_URL: ${{ secrets.GITLAB_URL }}
           GITLAB_PROJECT_WRITE_TOKEN: ${{ secrets.GITLAB_PROJECT_WRITE_TOKEN }}
