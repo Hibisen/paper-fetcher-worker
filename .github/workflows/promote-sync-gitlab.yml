@@ -46,6 +46,9 @@ jobs:
         with:
           python-version: "3.12"
 
+      - name: Install Python dependencies
+        run: python3 -m pip install --disable-pip-version-check pyyaml
+
       - name: Clone GitLab target repo
         env:
           GITLAB_URL: ${{ secrets.GITLAB_URL }}
@@ -112,11 +115,13 @@ jobs:
           if [[ "${{ inputs.dry_run }}" == "true" ]]; then
             FETCH_DRY_FLAG="--dry-run"
           fi
+          python3 -m pip install --disable-pip-version-check pyyaml
+          python3 -c "import yaml"
           (
             cd gitlab_repo
             python3 scripts/fetch_incoming.py \
               --cluster "${PROMOTE_CLUSTER_ID}" \
-              --manifest "${PAPERS_MANIFEST}" \
+              --papers-csv "${PAPERS_MANIFEST}" \
               --live \
               ${FETCH_DRY_FLAG}
           )
