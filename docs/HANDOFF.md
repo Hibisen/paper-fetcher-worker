@@ -39,6 +39,11 @@
   - 設計: **L1 記事 100 本単位**で上位移行。  
   - **20 本 × 5 本の中間サマリー**はリポジトリに永続化しない **一時生成物**（ローカルまたは CI 実行時のみ）。
 
+## 前段ワーカー（incoming fetcher）
+
+- **パーツA（実装済み）:** `config/query_bank.yaml`、`scripts/incoming_common.py`（NFKC・クエリローテーション・`logs/query_history.jsonl`・`url_filter` / `license_nc` 事前除外）。HTTP 検索・PDF 抽出は未実装。
+- 依存: PyYAML（`import yaml`）。ローカルテストは `python3 -m unittest discover -s tests -v`。
+
 ## 運用コマンド（GitLab 作業ディレクトリ）
 
 ```bash

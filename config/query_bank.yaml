@@ -1,0 +1,45 @@
+version: "1"
+schema: query_bank
+
+# 検索クエリ全体から除外する語（パーツB以降のHTTP検索で利用）
+global_exclude_terms:
+  - 広告
+  - PR記事
+  - プレスリリース
+
+default_query_cooldown_hours: 168
+default_axis_cooldown_hours: 24
+
+axes:
+  A:
+    label: 法令・制度・行政
+    templates:
+      - "{topic} 環境 法令 日本"
+      - "{topic} 環境省 規制"
+  B:
+    label: 企業・サプライチェーン
+    templates:
+      - "{topic} 企業 環境 取り組み"
+      - "{topic} ESG サプライチェーン"
+  C:
+    label: 地域・コミュニティ
+    templates:
+      - "{topic} 地域 環境 ボランティア"
+      - "{topic} 自治体 環境政策"
+  D:
+    label: 学術・レビュー
+    templates:
+      - "{topic} 環境 学術 要旨 filetype:pdf"
+      - "{topic} 環境 博士論文 審査要旨"
+
+cluster_rotation:
+  CLU-0001:
+    topic: 日本環境論文
+    axis_order: [A, B, C, D]
+    enabled_axes: [A, B, C, D]
+    query_cooldown_hours: 168
+  CLU-TEST:
+    topic: テストクラスタ
+    axis_order: [D, A]
+    enabled_axes: [D]
+    query_cooldown_hours: 1
