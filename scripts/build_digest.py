@@ -227,7 +227,32 @@ def validate_citations(markdown: str, allowed_ids: set[str]) -> list[str]:
     return sorted(set(invalid))
 
 
+def read_index_entries(index_path: Path) -> list[dict]:
+    if not index_path.is_file():
+        return []
+    entries: list[dict] = []
+    for line in index_path.read_text(encoding="utf-8").splitlines():
+        if not line.startswith("|") or line.startswith("| article_id") or line.startswith("| ---"):
+            continue
+        parts = [p.strip() for p in line.strip("|").split("|")]
+        if len(parts) < 4:
+            continue
+        entries.append(
+            {
+                "article_id": parts[0],
+                "cluster": parts[1],
+                "paper_ids": parts[2],
+                "skip_summary": parts[3],
+            }
+        )
+    return entries
+
+
 def write_index(entries: list[dict], index_path: Path) -> None:
+    merged: dict[str, dict] = {e["article_id"]: e for e in read_index_entries(index_path)}
+    for e in entries:
+        merged[e["article_id"]] = e
+    combined = list(merged.values())
     lines = [
         "# Digest index",
         "",
@@ -236,7 +261,7 @@ def write_index(entries: list[dict], index_path: Path) -> None:
         "| article_id | cluster | paper_ids | excluded_skip_summary |",
         "| --- | --- | --- | --- |",
     ]
-    for e in sorted(entries, key=lambda x: x["article_id"]):
+    for e in sorted(combined, key=lambda x: x["article_id"]):
         lines.append(
             f"| {e['article_id']} | {e['cluster']} | {e['paper_ids']} | {e['skip_summary']} |"
         )
