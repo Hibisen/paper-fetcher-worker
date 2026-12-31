@@ -11,7 +11,7 @@ import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from url_filter import filter_digest_items_by_url, load_cache, pick_url
+from url_filter import DEFAULT_LICENSE_EXCLUDED_LOG, filter_digest_items_by_url, load_cache, pick_url
 
 DEFAULT_MANIFEST = "papers.csv"
 SKIP_LOG = Path("logs/promote_skip.jsonl")
@@ -51,7 +51,7 @@ def select_papers_for_digest(
     cluster: str,
     manifest_path: Path,
     papers_root: Path,
-    cache: dict,
+    cache,
     now: float,
 ) -> tuple[list[dict], dict[str, int]]:
     stats = {
@@ -161,7 +161,7 @@ def main() -> None:
     args = parser.parse_args()
 
     manifest_path = resolve_manifest(args.manifest)
-    cache = load_cache(manifest_path, Path(args.skip_log))
+    cache = load_cache(manifest_path, Path(args.skip_log), DEFAULT_LICENSE_EXCLUDED_LOG)
     now = time.time()
 
     papers, stats = select_papers_for_digest(
