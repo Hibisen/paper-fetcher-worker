@@ -1,0 +1,110 @@
+from __future__ import annotations
+
+import xml.etree.ElementTree as ET
+
+from search_adapters.base import BaseSearchAdapter, SearchCandidate, build_candidate
+
+OAI_NS = {
+    "oai": "http://www.openarchives.org/OAI/2.0/",
+    "dc": "http://purl.org/dc/elements/1.1/",
+}
+
+
+def _local_tag(tag: str) -> str:
+    if tag.startswith("{"):
+        return tag.rsplit("}", 1)[-1]
+    return tag
+
+
+def _find_all(root: ET.Element, local_name: str) -> list[ET.Element]:
+    return [el for el in root.iter() if _local_tag(el.tag) == local_name]
+
+
+class IrdbOaiSearchAdapter(BaseSearchAdapter):
+    source = "irdb_oai"
+
+    def search(self, query: str, cluster_id: str, limit: int = 20, *, axis: str | None = None) -> list[SearchCandidate]:
+        bank = self._bank()
+        out: list[SearchCandidate] = []
+        resumption: str | None = None
+        while len(out) < limit:
+            if resumption:
+                url = (
+                    "https://irdb.nii.ac.jp/oai?verb=ListRecords&metadataPrefix=irdb&resumptionToken="
+                    + resumption
+                )
+            else:
+                url = f"https://irdb.nii.ac.jp/oai?verb=ListRecords&metadataPrefix=irdb&set={cluster_id}&query={query}"
+            raw = self._fetch(url)
+            batch, resumption = self._parse_list_records(raw, query, cluster_id, bank, axis, limit - len(out))
+            out.extend(batch)
+            if not resumption:
+                break
+        return out[:limit]
+
+    def _parse_list_records(
+        self,
+        xml_text: str,
+        query: str,
+        cluster_id: str,
+        bank: dict,
+        axis: str | None,
+        limit: int,
+    ) -> tuple[list[SearchCandidate], str | None]:
+        root = ET.fromstring(xml_text)
+        resumption_els = _find_all(root, "resumptionToken")
+        resumption_el = resumption_els[0] if resumption_els else None
+        token = (resumption_el.text or "").strip() if resumption_el is not None else None
+        out: list[SearchCandidate] = []
+        for rec in _find_all(root, "record"):
+            header_els = [c for c in rec if _local_tag(c.tag) == "header"]
+            header = header_els[0] if header_els else None
+            ext_id = None
+            if header is not None:
+                for identifier in _find_all(header, "identifier"):
+                    if identifier.text:
+                        ext_id = identifier.text.strip()
+                        break
+            meta_els = [c for c in rec if _local_tag(c.tag) == "metadata"]
+            meta = meta_els[0] if meta_els else None
+            title = ""
+            year = None
+            link = ""
+            license_raw = None
+            if meta is not None:
+                for t in _find_all(meta, "title"):
+                    if t.text:
+                        title = t.text.strip()
+                        break
+                for d in _find_all(meta, "date"):
+                    if d.text:
+                        year = d.text.strip()[:4]
+                        break
+                for id_el in _find_all(meta, "identifier"):
+                    if id_el.text and id_el.text.strip().startswith("http"):
+                        link = id_el.text.strip()
+                        break
+                for r in _find_all(meta, "rights"):
+                    if r.text:
+                        license_raw = r.text.strip()
+                        break
+            if not link and ext_id:
+                link = ext_id
+            out.append(
+                build_candidate(
+                    cluster_id=cluster_id,
+                    source=self.source,
+                    query_used=query,
+                    title=title or "（無題）",
+                    url=link,
+                    year=year,
+                    external_id=ext_id,
+                    license_raw=license_raw,
+                    license_field="rights" if license_raw else None,
+                    bank=bank,
+                    axis=axis,
+                )
+            )
+            if len(out) >= limit:
+                break
+        return out, token or None

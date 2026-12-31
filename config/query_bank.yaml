@@ -38,8 +38,13 @@ cluster_rotation:
     axis_order: [A, B, C, D]
     enabled_axes: [A, B, C, D]
     query_cooldown_hours: 168
+    axis_d_excludes:
+      - 祝賀
+      - 記念講演
   CLU-TEST:
     topic: テストクラスタ
     axis_order: [D, A]
     enabled_axes: [D]
     query_cooldown_hours: 1
+    axis_d_excludes:
+      - ダミー除外
