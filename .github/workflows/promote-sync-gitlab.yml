@@ -9,7 +9,7 @@ on:
         default: "CLU-TEST"
         type: string
       enable_fetch:
-        description: "Run incoming fetch before promote (not wired in this workflow yet)"
+        description: "Run fetch_incoming.py with live HTTP before promote (writes manifests/incoming_reports)"
         required: false
         default: false
         type: boolean
@@ -71,8 +71,55 @@ jobs:
 
       - name: Incoming fetch (optional)
         if: inputs.enable_fetch == true
+        env:
+          INCOMING_LIVE_HTTP: "1"
+          CINII_API_KEY: ${{ secrets.CINII_API_KEY }}
+          JSTAGE_API_KEY: ${{ secrets.JSTAGE_API_KEY }}
+          IRDB_OAI_API_KEY: ${{ secrets.IRDB_OAI_API_KEY }}
+          PAPERS_MANIFEST: papers.csv
+          PROMOTE_CLUSTER_ID: ${{ inputs.cluster || 'CLU-TEST' }}
         run: |
-          echo "::warning::enable_fetch=true but incoming fetch is not wired in promote-sync-gitlab.yml yet; skipping."
+          set -euo pipefail
+          REQUIRED=(
+            scripts/fetch_incoming.py
+            scripts/incoming_transport.py
+            scripts/incoming_fetch_http.py
+            scripts/incoming_common.py
+            scripts/license_nc.py
+            scripts/url_filter.py
+            config/query_bank.yaml
+          )
+          for path in "${REQUIRED[@]}"; do
+            if [[ ! -e "${path}" ]]; then
+              echo "ERROR: Phase 2 fetch asset missing in GitHub checkout: ${path}" >&2
+              exit 1
+            fi
+          done
+          for dir in scripts/search_adapters scripts/extractors; do
+            if [[ ! -d "${dir}" ]]; then
+              echo "ERROR: Phase 2 fetch asset missing: ${dir}/" >&2
+              exit 1
+            fi
+          done
+
+          mkdir -p gitlab_repo/scripts gitlab_repo/config
+          cp scripts/fetch_incoming.py scripts/incoming_transport.py scripts/incoming_fetch_http.py \
+            scripts/incoming_common.py scripts/license_nc.py scripts/url_filter.py gitlab_repo/scripts/
+          cp -r scripts/search_adapters scripts/extractors gitlab_repo/scripts/
+          cp config/query_bank.yaml gitlab_repo/config/
+
+          FETCH_DRY_FLAG=""
+          if [[ "${{ inputs.dry_run }}" == "true" ]]; then
+            FETCH_DRY_FLAG="--dry-run"
+          fi
+          (
+            cd gitlab_repo
+            python3 scripts/fetch_incoming.py \
+              --cluster "${PROMOTE_CLUSTER_ID}" \
+              --manifest "${PAPERS_MANIFEST}" \
+              --live \
+              ${FETCH_DRY_FLAG}
+          )
 
       - name: Check unregistered paper_id against papers.csv
         run: |
@@ -160,6 +207,12 @@ jobs:
           git config user.name "github-actions-bot"
           git config user.email "bot@example.invalid"
 
+          rm -rf .cache
+          if git status --porcelain -- .cache 2>/dev/null | grep -q .; then
+            echo "ERROR: .cache/ must not be committed or pushed." >&2
+            exit 1
+          fi
+
           if [[ -z "$(git status --porcelain)" ]]; then
             echo "No working tree changes after promote; skipping push and MR."
             echo "PUSHED=false" >> "$GITHUB_ENV"
@@ -188,6 +241,10 @@ jobs:
           fi
           if [[ -d digests ]]; then
             git add digests/
+            STAGED=1
+          fi
+          if [[ -d manifests/incoming_reports ]]; then
+            git add manifests/incoming_reports/
             STAGED=1
           fi
 
