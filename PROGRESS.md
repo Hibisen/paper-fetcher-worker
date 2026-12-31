@@ -99,6 +99,55 @@
 
 **優先対応順（Run #24 反映後）**
 
-1. **jstage 404** と **irdb `set=CLU-TEST`** のアダプタ／エンドポイントを確認（Step 2 候補）。
+1. **jstage 404** / **irdb `set=CLU-TEST`** → **PR #18** で対応済み（マージ後 Actions **Run #25** で再計測）。
 2. **GitLab** `feat/clu-test-pending-papers-csv` マージ（`CLU-TEST-SRC-322abf9d0cd6`）。
 3. fetch で `count>0` かつ `ok` 出現後、`dry_run=false`（fetch は workflow `dry_run=false` 時にレポート書き出し）。
+
+---
+
+## Step 1 未完分（2026-12-31、PR #18、ベース `main` @ `97988e9d`）
+
+### jstage HTTP 404 — 原因と公式 API 突合
+
+| 項目 | Run #24 / 修正前 | 本 PR（公式仕様） |
+|------|------------------|-------------------|
+| **ベース URL** | `https://api.jstage.jst.go.jp/searchapi/do/search`（**マニュアルに無い `/search` パス**） | `https://api.jstage.jst.go.jp/searchapi/do` |
+| **クエリ** | `q=...` & `format=json`（**未記載パラメータ**） | `service=3`（論文検索）+ `keyword=` + `count=`（1〜1000） |
+| **レスポンス** | JSON を `json.loads`（実 API は **Atom/XML のみ**） | `opensearch:totalResults` + `entry` / `article_link` 等を XML パース |
+
+**根拠**: J-STAGE Web API 利用マニュアル（`manual_api.pdf`、サービス説明 TAB3）— エンドポイント `…/searchapi/do`、`service=3` が論文検索、レスポンスは Atom + OpenSearch 拡張。
+
+**ローカル live 検証（`INCOMING_LIVE_HTTP=1`、CLU-TEST 先頭クエリ）**: HTTP **200**、`raw_response_hits=1` → `extracted_candidates_count=1`（404 解消）。
+
+### `set=CLU-TEST` 混入と分離
+
+| 箇所 | 修正前 | 修正後 |
+|------|--------|--------|
+| `url_build.build_irdb_oai_list_records_url` | `set={cluster_id}` → **CLU-TEST が OAI set に直結** | `query_bank` の `irdb_oai_set`（ListSets の **setSpec `irdb`**） |
+| 同上 | 非標準 `query=` クエリパラメータ | **削除**（OAI-PMH ListRecords には無い） |
+| `metadataPrefix` | 存在しない `irdb` | **`jpcoar_2.0`**（`ListMetadataFormats` で確認） |
+| resumption URL | `metadataPrefix` + token 同時指定 | **`verb` + `resumptionToken` のみ**（OAI 2.0） |
+| `config/query_bank.yaml` | — | `CLU-0001` / `CLU-TEST` に `irdb_oai_set` / `irdb_oai_metadata_prefix` を明示 |
+
+### 2 段ログ（`raw_response_hits` / `extracted_candidates_count`）
+
+- `search_adapters/search_metrics.py` — 各アダプタの `search()` 終端で INFO 出力。
+- `incoming_transport` — 成功時も `… search HTTP status=…` を INFO。
+
+### dry-run 結果（ソース別）
+
+**Actions `workflow_dispatch`**: Cloud Agent は **403** のため未起動。PR マージ後は手動: `cluster=CLU-TEST`, `enable_fetch=true`, `dry_run=true`。
+
+**ローカル live（本ブランチ HEAD、CLU-TEST ローテーション先頭クエリ、limit=3）**:
+
+| source | HTTP | raw_response_hits | extracted_candidates_count | 0 件時の切り分け |
+|--------|-----:|------------------:|---------------------------:|------------------|
+| cinii | 200 | 0 | 0 | レスポンスに `items` 0 件（クエリ狭すぎ候補） |
+| jstage | 200 | 1 | 1 | — |
+| irdb_oai | 200 | 0 | 0 | OAI 本文が `<error code="badArgument">`（**setSpec は `irdb` だが ListRecords は公開ハベスト向け制限の可能性**；cluster id 混入は解消済み） |
+
+**Run #25（Actions）**: 未実行 — マージ後に Run ID をここへ追記。
+
+### テスト
+
+- `python3 -m unittest discover -s tests` → **81 OK**（オフラインのみ）。

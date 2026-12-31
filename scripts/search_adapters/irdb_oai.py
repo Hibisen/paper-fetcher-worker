@@ -2,13 +2,14 @@ from __future__ import annotations
 
 import xml.etree.ElementTree as ET
 
-from search_adapters.base import BaseSearchAdapter, SearchCandidate, build_candidate
+from search_adapters.base import (
+    BaseSearchAdapter,
+    SearchCandidate,
+    build_candidate,
+    irdb_oai_request_options,
+)
+from search_adapters.search_metrics import log_search_stage_counts
 from search_adapters.url_build import build_irdb_oai_list_records_url, build_irdb_oai_resumption_url
-
-OAI_NS = {
-    "oai": "http://www.openarchives.org/OAI/2.0/",
-    "dc": "http://purl.org/dc/elements/1.1/",
-}
 
 
 def _local_tag(tag: str) -> str:
@@ -21,23 +22,42 @@ def _find_all(root: ET.Element, local_name: str) -> list[ET.Element]:
     return [el for el in root.iter() if _local_tag(el.tag) == local_name]
 
 
+def _count_oai_records(xml_text: str) -> int:
+    try:
+        root = ET.fromstring(xml_text)
+    except ET.ParseError:
+        return 0
+    if _find_all(root, "error"):
+        return 0
+    return len(_find_all(root, "record"))
+
+
 class IrdbOaiSearchAdapter(BaseSearchAdapter):
     source = "irdb_oai"
 
     def search(self, query: str, cluster_id: str, limit: int = 20, *, axis: str | None = None) -> list[SearchCandidate]:
         bank = self._bank()
+        metadata_prefix, oai_set = irdb_oai_request_options(bank, cluster_id)
         out: list[SearchCandidate] = []
         resumption: str | None = None
+        raw_hits_total = 0
         while len(out) < limit:
             if resumption:
                 url = build_irdb_oai_resumption_url(resumption)
             else:
-                url = build_irdb_oai_list_records_url(cluster_id=cluster_id, query=query)
+                url = build_irdb_oai_list_records_url(metadata_prefix=metadata_prefix, oai_set=oai_set)
             raw = self._fetch(url)
+            raw_hits_total += _count_oai_records(raw)
             batch, resumption = self._parse_list_records(raw, query, cluster_id, bank, axis, limit - len(out))
             out.extend(batch)
             if not resumption:
                 break
+        log_search_stage_counts(
+            source=self.source,
+            cluster_id=cluster_id,
+            raw_response_hits=raw_hits_total,
+            extracted_candidates_count=len(out),
+        )
         return out[:limit]
 
     def _parse_list_records(

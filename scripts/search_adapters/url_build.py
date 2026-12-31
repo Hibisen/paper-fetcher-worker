@@ -3,6 +3,8 @@ from __future__ import annotations
 import re
 from urllib.parse import quote, urlencode, urlparse
 
+from search_adapters.irdb_oai_constants import IRDB_OAI_BASE_URL
+
 _CONTROL_ASCII = re.compile(r"[\x00-\x1f\x7f]")
 
 
@@ -39,21 +41,33 @@ def build_cinii_search_url(query: str) -> str:
     return url
 
 
-def build_jstage_search_url(query: str) -> str:
-    q = encode_query_param(query)
-    url = f"https://api.jstage.jst.go.jp/searchapi/do/search?q={q}&format=json"
+def build_jstage_search_url(query: str, *, count: int = 100) -> str:
+    """J-STAGE WebAPI article search (service=3); response is Atom/XML only (official manual)."""
+    capped = min(max(int(count), 1), 1000)
+    params = {
+        "service": "3",
+        "keyword": sanitize_search_query(query),
+        "count": str(capped),
+    }
+    url = "https://api.jstage.jst.go.jp/searchapi/do?" + urlencode(params, quote_via=quote)
     validate_http_request_url(url)
     return url
 
 
-def build_irdb_oai_list_records_url(*, cluster_id: str, query: str) -> str:
-    params = {
+def build_irdb_oai_list_records_url(
+    *,
+    metadata_prefix: str,
+    oai_set: str | None = None,
+) -> str:
+    """OAI-PMH ListRecords; set must be a ListSets setSpec, never a fetcher cluster id."""
+    params: dict[str, str] = {
         "verb": "ListRecords",
-        "metadataPrefix": "irdb",
-        "set": sanitize_search_query(cluster_id),
-        "query": sanitize_search_query(query),
+        "metadataPrefix": sanitize_search_query(metadata_prefix),
     }
-    url = "https://irdb.nii.ac.jp/oai?" + urlencode(params, quote_via=quote)
+    if oai_set and sanitize_search_query(oai_set):
+        params["set"] = sanitize_search_query(oai_set)
+
+    url = IRDB_OAI_BASE_URL + "?" + urlencode(params, quote_via=quote)
     validate_http_request_url(url)
     return url
 
@@ -61,9 +75,8 @@ def build_irdb_oai_list_records_url(*, cluster_id: str, query: str) -> str:
 def build_irdb_oai_resumption_url(resumption_token: str) -> str:
     params = {
         "verb": "ListRecords",
-        "metadataPrefix": "irdb",
         "resumptionToken": resumption_token,
     }
-    url = "https://irdb.nii.ac.jp/oai?" + urlencode(params, quote_via=quote)
+    url = IRDB_OAI_BASE_URL + "?" + urlencode(params, quote_via=quote)
     validate_http_request_url(url)
     return url

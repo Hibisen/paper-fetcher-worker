@@ -61,6 +61,16 @@ def cluster_bank_config(bank: dict[str, Any], cluster_id: str) -> dict[str, Any]
     return rotation[cluster_id]
 
 
+def irdb_oai_request_options(bank: dict[str, Any], cluster_id: str) -> tuple[str, str | None]:
+    from search_adapters.irdb_oai_constants import IRDB_OAI_METADATA_PREFIX_DEFAULT, IRDB_OAI_SET_DEFAULT
+
+    cfg = cluster_bank_config(bank, cluster_id)
+    prefix = str(cfg.get("irdb_oai_metadata_prefix") or IRDB_OAI_METADATA_PREFIX_DEFAULT).strip()
+    raw_set = cfg.get("irdb_oai_set")
+    oai_set = IRDB_OAI_SET_DEFAULT if raw_set is None else str(raw_set).strip() or None
+    return prefix, oai_set
+
+
 def noise_match(
     title: str,
     bank: dict[str, Any],

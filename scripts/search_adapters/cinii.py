@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 
 from search_adapters.base import BaseSearchAdapter, SearchCandidate, build_candidate
+from search_adapters.search_metrics import log_search_stage_counts
 from search_adapters.url_build import build_cinii_search_url
 
 
@@ -15,6 +16,7 @@ class CiniiSearchAdapter(BaseSearchAdapter):
         raw = self._fetch(url)
         data = json.loads(raw)
         items = data.get("items") or data.get("@graph") or []
+        raw_hits = len(items)
         out: list[SearchCandidate] = []
         for item in items[:limit]:
             title = item.get("title") or item.get("dc:title") or ""
@@ -43,4 +45,10 @@ class CiniiSearchAdapter(BaseSearchAdapter):
                     axis=axis,
                 )
             )
+        log_search_stage_counts(
+            source=self.source,
+            cluster_id=cluster_id,
+            raw_response_hits=raw_hits,
+            extracted_candidates_count=len(out),
+        )
         return out
