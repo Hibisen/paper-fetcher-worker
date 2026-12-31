@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 
 from search_adapters.base import BaseSearchAdapter, SearchCandidate, build_candidate
+from search_adapters.url_build import build_jstage_search_url
 
 
 class JstageSearchAdapter(BaseSearchAdapter):
@@ -10,7 +11,7 @@ class JstageSearchAdapter(BaseSearchAdapter):
 
     def search(self, query: str, cluster_id: str, limit: int = 20, *, axis: str | None = None) -> list[SearchCandidate]:
         bank = self._bank()
-        url = f"https://api.jstage.jst.go.jp/searchapi/do/search?q={query}&format=json"
+        url = build_jstage_search_url(query)
         raw = self._fetch(url)
         data = json.loads(raw)
         records = data.get("articles") or data.get("result") or []

@@ -3,6 +3,7 @@ from __future__ import annotations
 import xml.etree.ElementTree as ET
 
 from search_adapters.base import BaseSearchAdapter, SearchCandidate, build_candidate
+from search_adapters.url_build import build_irdb_oai_list_records_url, build_irdb_oai_resumption_url
 
 OAI_NS = {
     "oai": "http://www.openarchives.org/OAI/2.0/",
@@ -29,12 +30,9 @@ class IrdbOaiSearchAdapter(BaseSearchAdapter):
         resumption: str | None = None
         while len(out) < limit:
             if resumption:
-                url = (
-                    "https://irdb.nii.ac.jp/oai?verb=ListRecords&metadataPrefix=irdb&resumptionToken="
-                    + resumption
-                )
+                url = build_irdb_oai_resumption_url(resumption)
             else:
-                url = f"https://irdb.nii.ac.jp/oai?verb=ListRecords&metadataPrefix=irdb&set={cluster_id}&query={query}"
+                url = build_irdb_oai_list_records_url(cluster_id=cluster_id, query=query)
             raw = self._fetch(url)
             batch, resumption = self._parse_list_records(raw, query, cluster_id, bank, axis, limit - len(out))
             out.extend(batch)
