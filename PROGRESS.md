@@ -151,3 +151,27 @@
 ### テスト
 
 - `python3 -m unittest discover -s tests` → **81 OK**（オフラインのみ）。
+
+---
+
+## J-STAGE 擬似ヒット排除・keyword サニタイズ（2026-12-31、PR 予定 `fix/jstage-err001-and-query-sanitize`）
+
+### 背景（Step 1a / Run #25）
+
+- J-STAGE が `HTTP 200` + `<status>ERR_001</status>` + 空 `<entry>` を返すと、旧アダプタは `extracted_candidates_count=1` となり title/URL 空の擬似 `paper_id` を生成していた。
+- `query_bank` 由来の `filetype:pdf` や `-広告` 等をそのまま `keyword=` に載せると `ERR_001` になりやすい。
+
+### 修正（`jstage` / `url_build` のみ）
+
+- **`sanitize_jstage_keyword`**: `filetype:*` と先頭 `-` 除外語を除去してから `keyword` を組み立て（`query_bank.yaml` は不変）。正規化後が空なら HTTP を送らず 0 件。
+- **`parse_jstage_article_feed`**: `result/status` が `0` 以外（`ERR_*`）なら警告ログのうえ `raw_response_hits=0`・候補 0。
+- 空 title または空 URL の `<entry>` は候補に含めない。
+
+### TDD
+
+- **RED**: 新規 `tests/test_jstage_err001_and_keyword.py` 9 件（修正前は import/挙動で失敗）。
+- **GREEN**: `python3 -m unittest discover -s tests` → **90 tests OK**（+9、オフラインのみ）。
+
+### 次の確認
+
+- Actions `dry_run=true`（`CLU-TEST`, `enable_fetch=true`）で `jstage` の `raw_response_hits` / `extracted_candidates_count` を再計測（Run #26 想定）。`keyword` サニタイズ後の実ヒット有無を確認。
