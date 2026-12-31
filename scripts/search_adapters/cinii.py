@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 
 from search_adapters.base import BaseSearchAdapter, SearchCandidate, build_candidate
+from search_adapters.url_build import build_cinii_search_url
 
 
 class CiniiSearchAdapter(BaseSearchAdapter):
@@ -10,7 +11,7 @@ class CiniiSearchAdapter(BaseSearchAdapter):
 
     def search(self, query: str, cluster_id: str, limit: int = 20, *, axis: str | None = None) -> list[SearchCandidate]:
         bank = self._bank()
-        url = f"https://cir.nii.ac.jp/opensearch/all?q={query}&format=json"
+        url = build_cinii_search_url(query)
         raw = self._fetch(url)
         data = json.loads(raw)
         items = data.get("items") or data.get("@graph") or []
