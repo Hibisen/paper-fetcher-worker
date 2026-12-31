@@ -58,6 +58,7 @@
 - `promote_incoming.py` は起動時に `load_cache(papers.csv, logs/promote_skip.jsonl)` で URL 重複・除外を判定し、昇格前に `url_filter` の stats をログする
 - まとめ記事は `python scripts/build_digest.py <cluster>`（`papers/` 実在 JSON のみ、`digests/<cluster>.md` 出力）
 - 永久スキップ（`fetch_error` / `short_or_empty`）は `logs/promote_skip.jsonl`（重複追記なし）。NC 除外は `logs/license_excluded.jsonl`。`skipped_promoted` は CSV 昇格済み判定のみで skip JSONL には書かない。
+- promote-sync は `PROMOTE_CLUSTER_ID=CLU-0001` で昇格後、`python3 scripts/build_digest.py CLU-0001 --output-dir digests/clusters --write-index` で L1（`CLU-0001-L1-0001` 形式の連番）と `digests/index.md` を生成し `digests/` を push する。
 
 ### 3. まとめ記事（Markdown）の保存先（GitLab 内設計案）
 

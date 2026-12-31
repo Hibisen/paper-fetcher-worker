@@ -127,6 +127,11 @@ def main() -> None:
         help=f"Manifest CSV path (default: env PAPERS_MANIFEST or {DEFAULT_MANIFEST})",
     )
     parser.add_argument("--min-chars", type=int, default=200)
+    parser.add_argument(
+        "--cluster",
+        default=os.environ.get("PROMOTE_CLUSTER_ID", "").strip() or None,
+        help="Process only this cluster_id (optional)",
+    )
     parser.add_argument("--dry-run", action="store_true")
     args = parser.parse_args()
 
@@ -140,6 +145,16 @@ def main() -> None:
             entries.extend(load_entries(f))
     else:
         entries = load_entries(target)
+
+    if args.cluster:
+        entries = [
+            e
+            for e in entries
+            if (e.get("cluster_id") or "").strip() == args.cluster
+        ]
+        if not entries:
+            print(f"No entries for cluster={args.cluster}")
+            return
 
     with csv_path.open(encoding="utf-8-sig", newline="") as f:
         reader = csv.DictReader(f)

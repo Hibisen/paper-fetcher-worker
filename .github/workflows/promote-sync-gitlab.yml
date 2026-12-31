@@ -18,6 +18,7 @@ jobs:
     env:
       GITLAB_TARGET_BRANCH: main
       PAPERS_MANIFEST: papers.csv
+      PROMOTE_CLUSTER_ID: CLU-0001
     steps:
       - name: Checkout GitHub repo
         uses: actions/checkout@v7
@@ -56,6 +57,7 @@ jobs:
         env:
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
           PAPERS_MANIFEST: papers.csv
+          PROMOTE_CLUSTER_ID: CLU-0001
         run: |
           set -euo pipefail
           if [[ ! -f scripts/promote_incoming.py ]]; then
@@ -64,10 +66,10 @@ jobs:
           fi
 
           mkdir -p gitlab_repo/scripts
-          cp scripts/promote_incoming.py gitlab_repo/scripts/promote_incoming.py
+          cp scripts/promote_incoming.py scripts/url_filter.py scripts/license_nc.py scripts/build_digest.py \
+            gitlab_repo/scripts/
           (
             cd gitlab_repo
-            trap 'rm -f scripts/promote_incoming.py' EXIT
             if [[ ! -f "${PAPERS_MANIFEST}" ]]; then
               echo "ERROR: manifest missing: ${PAPERS_MANIFEST}" >&2
               exit 1
@@ -76,8 +78,21 @@ jobs:
               echo "ERROR: legacy manifests/papers.csv exists; use root papers.csv only." >&2
               exit 1
             fi
-            python scripts/promote_incoming.py manifests/incoming_reports \
-              --manifest "${PAPERS_MANIFEST}" --min-chars 200
+            python3 scripts/promote_incoming.py manifests/incoming_reports \
+              --manifest "${PAPERS_MANIFEST}" --min-chars 200 --cluster "${PROMOTE_CLUSTER_ID}"
+          )
+
+      - name: Build L1 digests
+        env:
+          PROMOTE_CLUSTER_ID: CLU-0001
+        run: |
+          set -euo pipefail
+          (
+            cd gitlab_repo
+            python3 scripts/build_digest.py "${PROMOTE_CLUSTER_ID}" \
+              --output-dir digests/clusters \
+              --write-index \
+              --max-chars 10000
           )
 
       - name: Push bot branch to GitLab
@@ -123,6 +138,10 @@ jobs:
             git add logs/license_excluded.jsonl
             STAGED=1
           fi
+          if [[ -d digests ]]; then
+            git add digests/
+            STAGED=1
+          fi
 
           if [[ "$STAGED" -eq 0 ]]; then
             echo "No papers/ or ${PAPERS_MANIFEST} to stage."
@@ -136,7 +155,7 @@ jobs:
             exit 0
           fi
 
-          git commit -m "Promote incoming papers and update manifest"
+          git commit -m "Promote incoming papers, logs, and L1 digests"
           AUTH_HEADER=$(printf "oauth2:%s" "$GITLAB_PROJECT_WRITE_TOKEN" | base64 -w 0)
           echo "::add-mask::${AUTH_HEADER}"
 
@@ -145,6 +164,7 @@ jobs:
 
           echo "BRANCH=${BRANCH}" >> "$GITHUB_ENV"
           echo "PUSHED=true" >> "$GITHUB_ENV"
+          echo "LICENSE_LOG_STAGED=$([[ -f logs/license_excluded.jsonl ]] && git diff --cached --name-only | grep -q license_excluded.jsonl && echo yes || echo no)" >> "$GITHUB_ENV"
 
       # MR は GitLab REST API（api スコープ）。push だけ通っても 403 insufficient_scope になり得る。
       - name: Create GitLab Merge Request
