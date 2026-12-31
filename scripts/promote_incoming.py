@@ -10,6 +10,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
+from incoming_adapter import load_promote_entries
 from license_nc import detect_nc_license
 from url_filter import (
     DEFAULT_LICENSE_EXCLUDED_LOG,
@@ -52,20 +53,9 @@ def detect_mojibake(text: str) -> str | None:
     return None
 
 
-def load_entries(target: Path) -> list[dict]:
-    data = json.loads(target.read_text(encoding="utf-8-sig"))
-    if isinstance(data, dict) and isinstance(data.get("results"), list):
-        return data["results"]
-    if isinstance(data, dict) and data.get("paper_id"):
-        return [
-            {
-                "paper_id": data["paper_id"],
-                "cluster_id": data.get("cluster_id") or target.parent.name or "UNASSIGNED",
-                "status": "ok",
-                "payload": data,
-            }
-        ]
-    return []
+def load_entries(target: Path, *, repo_root: Path | None = None) -> list[dict]:
+    """Load promote entries via incoming report adapter (schema 1.0 + legacy)."""
+    return load_promote_entries(target, repo_root=repo_root or Path.cwd())
 
 
 def url_for_entry(entry: dict, row: dict | None) -> str:
@@ -138,13 +128,14 @@ def main() -> None:
     csv_path = resolve_manifest(args.manifest)
     cache = load_cache(csv_path, SKIP_LOG, DEFAULT_LICENSE_EXCLUDED_LOG)
 
+    repo_root = Path.cwd()
     target = Path(args.target)
     if target.is_dir():
         entries = []
         for f in sorted(target.rglob("*.json")):
-            entries.extend(load_entries(f))
+            entries.extend(load_entries(f, repo_root=repo_root))
     else:
-        entries = load_entries(target)
+        entries = load_entries(target, repo_root=repo_root)
 
     if args.cluster:
         entries = [
@@ -156,6 +147,72 @@ def main() -> None:
             print(f"No entries for cluster={args.cluster}")
             return
 
+    summary = {
+        "promoted": 0,
+        "quarantined": 0,
+        "missing_incoming": 0,
+        "license_nc": 0,
+        "skipped_preFilter": 0,
+        "logged_fetch_error": 0,
+        "logged_short_or_empty": 0,
+    }
+
+    promote_queue: list[dict] = []
+    for entry in entries:
+        pid = (entry.get("paper_id") or "").strip()
+        cluster = (entry.get("cluster_id") or "UNASSIGNED").strip() or "UNASSIGNED"
+        st = (entry.get("status") or "").strip()
+        entry_url = (entry.get("url") or "").strip()
+
+        if st == "skipped_preFilter":
+            summary["skipped_preFilter"] += 1
+            print(f"[SKIP/PREFILTER] {pid} ({cluster})")
+            continue
+        if st == "license_nc":
+            summary["license_nc"] += 1
+            lic_match = (entry.get("_license_match") or "").strip()
+            lic_field = (entry.get("_license_field") or "license").strip()
+            if not lic_match:
+                hit, fld = detect_nc_license(
+                    {"license": entry.get("title") or "", "rights": entry.get("title") or ""}
+                )
+                lic_match = hit or lic_match
+                if hit and fld:
+                    lic_field = fld
+            append_license_excluded(
+                paper_id=pid,
+                url=entry_url,
+                title=str(entry.get("title") or ""),
+                license_match=lic_match or "license_nc",
+                license_field=lic_field,
+                dry_run=args.dry_run,
+            )
+            print(f"[SKIP/NC/REPORT] {pid} ({cluster})")
+            continue
+        if st == "fetch_error":
+            summary["logged_fetch_error"] += 1
+            record_permanent_skip(
+                reason="fetch_error",
+                url=entry_url,
+                dry_run=args.dry_run,
+                paper_id=pid,
+                cluster_id=cluster,
+            )
+            print(f"[SKIP/FETCH/REPORT] {pid} ({cluster}): {entry.get('_error', st)}")
+            continue
+        if st == "short_or_empty":
+            summary["logged_short_or_empty"] += 1
+            record_permanent_skip(
+                reason="short_or_empty",
+                url=entry_url,
+                dry_run=args.dry_run,
+                paper_id=pid,
+                cluster_id=cluster,
+            )
+            print(f"[SKIP/SHORT/REPORT] {pid} ({cluster}): {entry.get('_error', st)}")
+            continue
+        promote_queue.append(entry)
+
     with csv_path.open(encoding="utf-8-sig", newline="") as f:
         reader = csv.DictReader(f)
         fieldnames = reader.fieldnames or []
@@ -164,7 +221,7 @@ def main() -> None:
     row_by_id = {(r.get("paper_id") or "").strip(): r for r in rows}
 
     enriched: list[dict] = []
-    for entry in entries:
+    for entry in promote_queue:
         pid = (entry.get("paper_id") or "").strip()
         row = row_by_id.get(pid)
         enriched.append({**entry, "url": url_for_entry(entry, row)})
@@ -202,13 +259,6 @@ def main() -> None:
         f"skipped_license_nc={url_stats.get('skipped_license_nc', 0)} "
         f"no_url={url_stats['no_url']}"
     )
-
-    summary = {
-        "promoted": 0,
-        "quarantined": 0,
-        "missing_incoming": 0,
-        "license_nc": 0,
-    }
 
     for entry in accepted:
         pid = (entry.get("paper_id") or "").strip()
@@ -326,7 +376,10 @@ def main() -> None:
     print(
         f"Done (dry_run={args.dry_run}, manifest={csv_path}): "
         f"promoted={summary['promoted']}, quarantined={summary['quarantined']}, "
-        f"missing_incoming={summary['missing_incoming']}, license_nc={summary['license_nc']}"
+        f"missing_incoming={summary['missing_incoming']}, license_nc={summary['license_nc']}, "
+        f"skipped_preFilter={summary['skipped_preFilter']}, "
+        f"logged_fetch_error={summary['logged_fetch_error']}, "
+        f"logged_short_or_empty={summary['logged_short_or_empty']}"
     )
 
 
