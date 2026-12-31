@@ -79,7 +79,8 @@
 
 - Cloud Agent の GitHub トークンは **`workflow_dispatch` 権限なし（HTTP 403）** のため、本セッションでは **`promote-sync-gitlab` を自動起動できず**、実ネットワーク結果は未回収。
 - **手動実行（隆馬）**: Actions → Promote and Sync to GitLab → branch `main` → `cluster=CLU-TEST`, `enable_fetch=true`, `dry_run=true`。
-- 実行後: 新 Run ID を本節の表に追記すること（10 分タイマー購読で再チェック予定）。
+- 実行後: 新 Run ID を本節の表に追記すること。
+- **自動再チェック（2026-12-31T22:43Z）**: `promote-sync-gitlab` 総 Run 数 **23 のまま**（最新も Run #23 @ `dcf9e5b`）。**`325e039` 上の Run はまだ無し**。
 
 ### 3) 0 件クエリの原因分類（Run #23 時点）
 
