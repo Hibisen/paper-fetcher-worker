@@ -41,12 +41,29 @@ def build_cinii_search_url(query: str) -> str:
     return url
 
 
+_JSTAGE_FILETYPE_TOKEN = re.compile(r"(?i)^filetype:.+")
+
+
+def sanitize_jstage_keyword(query: str) -> str:
+    """Drop filetype: and -exclude tokens before J-STAGE keyword=."""
+    q = sanitize_search_query(query)
+    kept: list[str] = []
+    for token in q.split():
+        if _JSTAGE_FILETYPE_TOKEN.match(token):
+            continue
+        if token.startswith("-") and len(token) > 1:
+            continue
+        kept.append(token)
+    return " ".join(kept)
+
+
 def build_jstage_search_url(query: str, *, count: int = 100) -> str:
     """J-STAGE WebAPI article search (service=3); response is Atom/XML only (official manual)."""
+    keyword = sanitize_jstage_keyword(query)
     capped = min(max(int(count), 1), 1000)
     params = {
         "service": "3",
-        "keyword": sanitize_search_query(query),
+        "keyword": keyword,
         "count": str(capped),
     }
     url = "https://api.jstage.jst.go.jp/searchapi/do?" + urlencode(params, quote_via=quote)
