@@ -23,6 +23,10 @@ class PromoteSyncWorkflowTests(unittest.TestCase):
         self.assertEqual(self.doc["concurrency"]["cancel-in-progress"], False)
         self.assertIn("promote-sync-gitlab", self.doc["concurrency"]["group"])
 
+    def test_python_dependencies(self):
+        step = self.steps["Install Python dependencies"]
+        self.assertIn("pyyaml", step["run"].lower())
+
     def test_fetch_step_live_http_and_cli(self):
         step = self.steps["Incoming fetch (optional)"]
         self.assertEqual(step["if"], "inputs.enable_fetch == true")
@@ -30,8 +34,11 @@ class PromoteSyncWorkflowTests(unittest.TestCase):
         self.assertEqual(env["INCOMING_LIVE_HTTP"], "1")
         self.assertIn("secrets.CINII_API_KEY", env["CINII_API_KEY"])
         run = step["run"]
+        self.assertIn("pip install", run)
+        self.assertIn("import yaml", run)
         self.assertIn("fetch_incoming.py", run)
         self.assertIn("--live", run)
+        self.assertIn("--papers-csv", run)
         self.assertIn("--cluster", run)
         self.assertNotIn("INCOMING_REQUIRE_", run)
 
