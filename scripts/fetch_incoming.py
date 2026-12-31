@@ -14,6 +14,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from extractors import extract_document_text
 from incoming_common import prefilter_url_candidate, select_next_query
 from incoming_fetch_http import HttpResponse, RetryHttpClient
+from incoming_transport import build_transport_bundle
 from license_nc import detect_nc_license
 from search_adapters import SearchCandidate, search_all_sources
 
@@ -372,7 +373,10 @@ def run_search_and_fetch(
         limit,
         transport_map=search_transport_map,
     )
-    http = RetryHttpClient(body_transport, sleep_fn=sleep_fn) if body_transport else None
+    if body_transport is not None:
+        http = RetryHttpClient(body_transport, sleep_fn=sleep_fn)
+    else:
+        http = None
     return process_candidates(
         candidates,
         papers_csv=papers_csv,
@@ -391,13 +395,41 @@ def main() -> None:
     parser.add_argument("--query", default=None, help="Override search query (default: rotate from query_bank)")
     parser.add_argument("--limit", type=int, default=10)
     parser.add_argument("--papers-csv", default="papers.csv", type=Path)
-    parser.add_argument("--dry-run", action="store_true")
+    parser.add_argument(
+        "--live",
+        action="store_true",
+        help="Enable live HTTP (or set INCOMING_LIVE_HTTP=1). Default is offline empty search.",
+    )
+    parser.add_argument(
+        "--dry-run",
+        action="store_true",
+        help="Do not write manifests/incoming_reports/*.json",
+    )
     args = parser.parse_args()
     if not args.papers_csv.is_file():
         raise SystemExit(f"papers.csv not found: {args.papers_csv}")
-    raise SystemExit(
-        "fetch_incoming CLI expects programmatic use with body_transport; "
-        "call process_candidates() or run_search_and_fetch() from a worker."
+
+    bundle = build_transport_bundle(live=args.live)
+    logger.info("fetch_incoming live_http=%s", bundle.live)
+    report = run_search_and_fetch(
+        args.cluster,
+        query=args.query,
+        limit=args.limit,
+        papers_csv=args.papers_csv,
+        search_transport_map=bundle.search_transport_map,
+        body_transport=bundle.body_transport,
+        dry_run=args.dry_run,
+    )
+    print(
+        json.dumps(
+            {
+                "batch_id": report["batch_id"],
+                "count": report["count"],
+                "live_http": bundle.live,
+                "report_path": report.get("report_path"),
+            },
+            ensure_ascii=False,
+        )
     )
 
 
