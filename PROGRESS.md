@@ -54,17 +54,17 @@
 
 ### 2) 修正前後比較（Actions `promote-sync-gitlab` / CLU-TEST / `enable_fetch=true`）
 
-| 指標 | Run #23（修正前） | Run（修正後 @ `325e039`） |
-|------|------------------|---------------------------|
-| **Run ID / URL** | [52897582540](https://github.com/Hibisen/paper-fetcher-worker/actions/runs/52897582540) | **未実行**（下記） |
-| **日時 (UTC)** | 2026-12-31T03:57:19Z | — |
-| **head SHA** | `dcf9e5b`（PR #14、`#15` 未反映） | `325e039`（PR #15 マージ済み）必須 |
+| 指標 | Run #23（修正前） | **Run #24（修正後）** |
+|------|------------------|----------------------|
+| **Run ID / URL** | [52897582540](https://github.com/Hibisen/paper-fetcher-worker/actions/runs/52897582540) | **[53050313903](https://github.com/Hibisen/paper-fetcher-worker/actions/runs/53050313903)** |
+| **日時 (UTC)** | 2026-12-31T03:57:19Z | **2026-12-31T22:43:22Z** |
+| **head SHA** | `dcf9e5b`（PR #14、`#15` 未反映） | **`97988e9d`**（PR #15 + #16 マージ済み `main`） |
 | **入力** | CLU-TEST, enable_fetch=true, dry_run=true | 同上 |
-| **fetch 出力 `count`** | **0** | **未取得** |
-| **`report_path`** | `null`（fetch `--dry-run`） | **未取得** |
-| **cinii** | 失敗（0 候補） | — |
-| **jstage** | 失敗（0 候補） | — |
-| **irdb_oai** | 失敗（0 候補） | — |
+| **fetch 出力 `count`** | **0** | **0** |
+| **`report_path`** | `null`（fetch `--dry-run`） | **`null`**（workflow `dry_run=true` → fetch `--dry-run`） |
+| **fetch JSON 行** | `batch_id=20261231T035732Z` | `batch_id=20261231T224335Z`, `live_http=true` |
+| **precheck** | `promote_ok=0 csv=8 missing=0` | `promote_ok=0 csv=8 missing=0` |
+| **promote dry-run** | `promoted=0`（TEST-0001 skip） | 同左 |
 
 **Run #23 ソース別（ログ要約）**
 
@@ -75,32 +75,37 @@
 | irdb_oai | 0 | 1 | `URL_VALIDATION_ERROR` |
 | **合算候補** | **0** | — | `{"batch_id":"20261231T035732Z","count":0,"live_http":true,"report_path":null}` |
 
-**修正後 Actions 取得状況**
+**Run #24 ソース別（Incoming fetch ログ）**
 
-- Cloud Agent の GitHub トークンは **`workflow_dispatch` 権限なし（HTTP 403）** のため、本セッションでは **`promote-sync-gitlab` を自動起動できず**、実ネットワーク結果は未回収。
-- **手動実行（隆馬）**: Actions → Promote and Sync to GitLab → branch `main` → `cluster=CLU-TEST`, `enable_fetch=true`, `dry_run=true`。
-- 実行後: 新 Run ID を本節の表に追記すること（10 分タイマー購読で再チェック予定）。
+| source | URL エンコード | HTTP / 挙動 | 候補件数 | ラベル |
+|--------|:-------------:|-------------|---------:|--------|
+| **cinii** | OK | 警告なし（空応答または 0 件 JSON） | **0** | `QUERY_TOO_NARROW` / `PARSER_ISSUE` |
+| **jstage** | OK（percent-encoded） | **404** → 空 JSON フォールバック | **0** | **`HTTP_ERROR`** |
+| **irdb_oai** | OK | 警告なし | **0** | `QUERY_TOO_NARROW`（`set=CLU-TEST` 無効の可能性） |
+| **合算** | — | `{"batch_id":"20261231T224335Z","count":0,"live_http":true,"report_path":null}` | **0** | URL 層問題は解消 |
 
-### 3) 0 件クエリの原因分類（Run #23 時点）
+- クエリ: `テストクラスタ 環境 学術 要旨 filetype:pdf -広告 -PR記事 -プレスリリース`
+- API キー env は未設定（検索は live 試行継続）。
 
-| 分類 | 件数（ソース×クエリ） | 該当 | 次アクション |
-|------|----------------------:|------|------------|
-| `URL_VALIDATION_ERROR` | **3** | CLU-TEST 先頭クエリ × cinii/jstage/irdb_oai すべて | **PR #15 で対応済み**（要: 修正後 Actions で再計測） |
-| `QUERY_TOO_NARROW` | 0（未到達） | — | 修正後 HTTP 到達後に再分類 |
-| `HTTP_ERROR` | 0（未到達） | — | 同上 |
-| `PARSER_ISSUE` | 0（未到達） | — | 同上 |
-| `AUTH_OR_RATE_LIMIT` | 0（ログ上キー未設定だが未到達） | API キー env 空 | 必要ソースのみ Secrets 追加を検討 |
+### 3) 0 件クエリの原因分類（Run #23 vs #24）
 
-**優先対応順**
+| 分類 | Run #23 | Run #24 | 次アクション |
+|------|---------|---------|------------|
+| `URL_VALIDATION_ERROR` | **3**（全ソース） | **0** | クローズ（PR #15） |
+| `HTTP_ERROR` | 0 | **1**（jstage **404**） | J-STAGE API URL／バージョン確認 |
+| `QUERY_TOO_NARROW` | 未到達 | **0〜2**（cinii/irdb 無警告 0 件） | クエリ緩和・`filetype:pdf` 見直し |
+| `PARSER_ISSUE` | 未到達 | 要調査 | 空 200 応答ならパーサ／フィールド名 |
+| `AUTH_OR_RATE_LIMIT` | 未到達 | 0（404 のみ明示） | 必要なら API キー追加 |
 
-1. **Actions 手動実行**（`main` @ `325e039`）で修正後 `count` / ソース別ログを取得。
-2. 依然 0 なら **`QUERY_TOO_NARROW` / `HTTP_ERROR` / `PARSER_ISSUE`** をログ・レスポンス先頭バイトで切り分け。
-3. **GitLab** `feat/clu-test-pending-papers-csv` マージ（strict 用 pending 行）。
-4. `dry_run=false` は上記完了後。
+**優先対応順（Run #24 反映後）**
+
+1. **jstage 404** / **irdb `set=CLU-TEST`** → **PR #18** で対応済み（マージ後 Actions **Run #25** で再計測）。
+2. **GitLab** `feat/clu-test-pending-papers-csv` マージ（`CLU-TEST-SRC-322abf9d0cd6`）。
+3. fetch で `count>0` かつ `ok` 出現後、`dry_run=false`（fetch は workflow `dry_run=false` 時にレポート書き出し）。
 
 ---
 
-## Step 1 未完分（2026-12-31、ブランチ `fix/step1-jstage-irdb-logging`、ベース `main` @ `97988e9d`）
+## Step 1 未完分（2026-12-31、PR #18、ベース `main` @ `97988e9d`）
 
 ### jstage HTTP 404 — 原因と公式 API 突合
 
