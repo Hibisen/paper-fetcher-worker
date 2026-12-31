@@ -46,6 +46,9 @@ jobs:
         with:
           python-version: "3.12"
 
+      - name: Install Python dependencies
+        run: pip install pyyaml
+
       - name: Clone GitLab target repo
         env:
           GITLAB_URL: ${{ secrets.GITLAB_URL }}
@@ -116,7 +119,7 @@ jobs:
             cd gitlab_repo
             python3 scripts/fetch_incoming.py \
               --cluster "${PROMOTE_CLUSTER_ID}" \
-              --manifest "${PAPERS_MANIFEST}" \
+              --papers-csv "${PAPERS_MANIFEST}" \
               --live \
               ${FETCH_DRY_FLAG}
           )
