@@ -27,6 +27,7 @@ from url_filter import (
 DEFAULT_MANIFEST = "papers.csv"
 LEGACY_MANIFEST = "manifests/papers.csv"
 SKIP_LOG = Path("logs/promote_skip.jsonl")
+DEFAULT_MIN_CHARS = 300
 
 
 def resolve_manifest(cli_manifest: str | None) -> Path:
@@ -116,7 +117,12 @@ def main() -> None:
         default=None,
         help=f"Manifest CSV path (default: env PAPERS_MANIFEST or {DEFAULT_MANIFEST})",
     )
-    parser.add_argument("--min-chars", type=int, default=200)
+    parser.add_argument(
+        "--min-chars",
+        type=int,
+        default=DEFAULT_MIN_CHARS,
+        help=f"Minimum promoted body length (default {DEFAULT_MIN_CHARS}, aligned with fetch_incoming)",
+    )
     parser.add_argument(
         "--cluster",
         default=os.environ.get("PROMOTE_CLUSTER_ID", "").strip() or None,

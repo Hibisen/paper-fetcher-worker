@@ -68,6 +68,29 @@ python3 scripts/check_registered_papers.py \
 
 GitHub Actions `promote-sync-gitlab.yml` では、`dry_run: true` のとき `warn`、`dry_run: false` のとき `strict` で **Promote の直前**に実行する。
 
+### HTTP トランスポート（`incoming_transport.py` / `fetch_incoming.py`）
+
+| スイッチ | 意味 |
+|----------|------|
+| 既定（オフライン） | 検索は空ペイロード、本文取得なし。実通信しない。 |
+| `--live` または `INCOMING_LIVE_HTTP=1` | `urllib` ベースの本番トランスポート（`User-Agent`・15s タイムアウト・同一ドメイン 1.0s 間隔・429/5xx 最大2回リトライは `RetryHttpClient`）。 |
+| `INCOMING_REQUIRE_CINII_KEY=1` 等 | 対応する `CINII_API_KEY` / `JSTAGE_API_KEY` / `IRDB_OAI_API_KEY` が未設定のとき **そのアダプタのみ**空返却＋警告（他は継続）。 |
+
+```bash
+python3 scripts/fetch_incoming.py --cluster CLU-TEST --papers-csv papers.csv
+python3 scripts/fetch_incoming.py --cluster CLU-TEST --live --papers-csv papers.csv
+```
+
+### 長文本文キャッシュ（`text_path`）
+
+- 5,000 字超の本文は **リポジトリルート直下** `.cache/extracted/<batch_id>/<paper_id>.txt` にのみ保存する。
+- レポートの `text_path` は **`.cache/extracted/` からの相対パス**のみ昇格・抽出で読める（`incoming_adapter.safe_resolve_text_path`）。
+- `.cache/` は **Git 管理外**（`.gitignore`）。手元でバッチ検証後に削除してよい。許可外パス・欠損時は `short_or_empty` 扱い。
+
+### 昇格 `--min-chars`
+
+- `promote_incoming.py` の既定は **300** 文字（`fetch_incoming` の `ok` しきい値と同一）。レガシー `papers/incoming/*.json` 経路は従来どおり `--min-chars` で調整可能。
+
 ## 運用コマンド（GitLab 作業ディレクトリ）
 
 ```bash

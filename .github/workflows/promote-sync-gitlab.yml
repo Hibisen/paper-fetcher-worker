@@ -125,7 +125,7 @@ jobs:
               exit 1
             fi
             python3 scripts/promote_incoming.py manifests/incoming_reports \
-              --manifest "${PAPERS_MANIFEST}" --min-chars 200 --cluster "${PROMOTE_CLUSTER_ID}" ${DRY_FLAG}
+              --manifest "${PAPERS_MANIFEST}" --cluster "${PROMOTE_CLUSTER_ID}" ${DRY_FLAG}
           )
 
       - name: Build L1 digests
